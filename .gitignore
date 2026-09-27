@@ -1,0 +1,32 @@
+# Object files
+*.o
+*.obj
+
+# Executables
+mysh
+mysh.exe
+test_runner
+test_runner.exe
+
+# Build directories
+build/
+obj/
+bin/
+
+# Debugging and profiling
+*.dSYM/
+*.gch
+*.gcda
+*.gcno
+gmon.out
+
+# Editor / IDE settings
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Test outputs
+tests/out/
+*.tmp

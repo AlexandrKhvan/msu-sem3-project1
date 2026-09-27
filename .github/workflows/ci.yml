@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
+
+jobs:
+  build-and-test:
+    name: Build & Test (GCC & Clang, ASan, Valgrind)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc clang make valgrind
+
+      - name: Build with GCC (C23)
+        run: |
+          make clean
+          make CC=gcc
+
+      - name: Run Tests (GCC)
+        run: |
+          make test CC=gcc
+
+      - name: Build & Test with Clang
+        run: |
+          make clean
+          make CC=clang
+          make test CC=clang
+
+      - name: Build & Run with AddressSanitizer (ASan / UBSan)
+        run: |
+          make clean
+          make debug CC=gcc
+          ./build/mysh --help
+          # Build tests with sanitizers
+          gcc -std=c23 -Wall -Wextra -Werror -pedantic -D_POSIX_C_SOURCE=200809L -Iinc \
+            -g3 -O0 -fsanitize=address,undefined -fno-omit-frame-pointer \
+            src/lexer.c tests/test_lexer.c tests/test_main.c -o build/test_runner_asan
+          ./build/test_runner_asan
+
+      - name: Run Tests under Valgrind
+        run: |
+          make clean
+          make test CC=gcc
+          valgrind --leak-check=full --track-origins=yes --error-exitcode=1 ./build/test_runner
