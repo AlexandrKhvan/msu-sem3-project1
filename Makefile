@@ -1,5 +1,8 @@
 CC ?= gcc
-CFLAGS ?= -std=c23 -Wall -Wextra -Werror -pedantic -D_POSIX_C_SOURCE=200809L -Iinc
+
+# Auto-detect C23 standard flag (-std=c23 for GCC >= 14, Clang >= 18; fallback to -std=c2x for GCC 11-13)
+C_STD ?= $(shell $(CC) -std=c23 -E -x c /dev/null -o /dev/null 2>/dev/null && echo -std=c23 || echo -std=c2x)
+CFLAGS ?= $(C_STD) -Wall -Wextra -Werror -pedantic -D_POSIX_C_SOURCE=200809L -Iinc
 DEBUG_FLAGS = -g3 -O0 -fsanitize=address,undefined -fno-omit-frame-pointer
 
 OBJ_DIR ?= obj
@@ -14,7 +17,7 @@ TEST_SRC = $(wildcard tests/*.c) $(filter-out src/main.c, $(SRC))
 TEST_OBJ = $(patsubst tests/%.c, $(OBJ_DIR)/tests/%.o, $(filter tests/%, $(TEST_SRC))) \
            $(patsubst src/%.c, $(OBJ_DIR)/src/%.o, $(filter src/%, $(TEST_SRC)))
 
-.PHONY: all debug clean test
+.PHONY: all debug clean test debug-test
 
 all: $(TARGET)
 
@@ -34,6 +37,10 @@ debug: CFLAGS += $(DEBUG_FLAGS)
 debug: clean $(TARGET)
 
 test: $(TEST_TARGET)
+	@./$(TEST_TARGET)
+
+debug-test: CFLAGS += $(DEBUG_FLAGS)
+debug-test: clean $(TEST_TARGET)
 	@./$(TEST_TARGET)
 
 $(TEST_TARGET): $(TEST_OBJ)

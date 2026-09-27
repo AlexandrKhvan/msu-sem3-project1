@@ -20,7 +20,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc clang make valgrind
 
-      - name: Build with GCC (C23)
+      - name: Build with GCC
         run: |
           make clean
           make CC=gcc
@@ -40,11 +40,7 @@ jobs:
           make clean
           make debug CC=gcc
           ./build/mysh --help
-          # Build tests with sanitizers
-          gcc -std=c23 -Wall -Wextra -Werror -pedantic -D_POSIX_C_SOURCE=200809L -Iinc \
-            -g3 -O0 -fsanitize=address,undefined -fno-omit-frame-pointer \
-            src/lexer.c tests/test_lexer.c tests/test_main.c -o build/test_runner_asan
-          ./build/test_runner_asan
+          make debug-test CC=gcc
 
       - name: Run Tests under Valgrind
         run: |
