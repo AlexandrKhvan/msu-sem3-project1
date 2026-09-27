@@ -21,11 +21,25 @@
 #define SHELL_EXIT_NOT_FOUND     127
 #define SHELL_EXIT_SIGNAL_BASE   128
 
-// formatted error printing
-#define shell_error(fmt, ...) \
-    fprintf(stderr, "%s: " fmt "\n", SHELL_NAME __VA_OPT__(,) __VA_ARGS__)
+#include <stdarg.h>
 
-#define shell_cmd_error(cmd, fmt, ...) \
-    fprintf(stderr, "%s: %s: " fmt "\n", SHELL_NAME, cmd __VA_OPT__(,) __VA_ARGS__)
+// Formatted error printing
+static inline void shell_error(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    fprintf(stderr, "%s: ", SHELL_NAME);
+    vfprintf(stderr, fmt, args);
+    fprintf(stderr, "\n");
+    va_end(args);
+}
+
+static inline void shell_cmd_error(const char *cmd, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    fprintf(stderr, "%s: %s: ", SHELL_NAME, cmd);
+    vfprintf(stderr, fmt, args);
+    fprintf(stderr, "\n");
+    va_end(args);
+}
 
 #endif // COMMON_H
