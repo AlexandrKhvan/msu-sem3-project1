@@ -49,7 +49,7 @@ to be continued...
 
 ## 2. Отличия от поведения bash
 
-На этапе лексического анализа отличий от поведения bash нет. Обработка кавычек, правила экранирования и семантика комментариев воспроизводят поведение bash.
+Внутри двойных кавычек лексер удаляет обратную косую черту только перед `"`, `\` и переводом строки. Перед `$` и обратной кавычкой `` ` `` обратная косая черта сохраняется как литеральный символ. Это сознательное отличие от Bash и соответствует упрощённому правилу ТЗ.
 
 
 
@@ -128,16 +128,16 @@ to be continued...
 
 ### `src/main.c`
 Точка входа.
-- Функция `read_all_from_stdin` динамически считывает входные данные произвольного объема из стандартного потока блоками через `fgets` и `realloc`.
-- Обрабатывает параметры командной строки `-c`, `--dump-tokens`, `--dump-ast`, `--help`.
-- При наличии синтаксических ошибок (например, незакрытая кавычка) возвращает код `2` согласно спецификации.
+- Функция `read_all_from_stdin` динамически считывает входные данные произвольного объема из стандартного потока блоками через `fgets` и `realloc` с контролем целочисленного переполнения (`size_t`).
+- Обрабатывает параметры командной строки `-c`, `--dump-tokens`, `--dump-ast`, `--help`. Конфликтующие опции (например, повторный `-c` или одновременный `--dump-tokens` и `--dump-ast`) отвергаются с кодом возврата `1`.
+- При наличии синтаксических ошибок лексера (например, незакрытая кавычка или незавершенный backslash) выводит позицию и диагностическое сообщение в stderr и завершает работу с кодом `2` согласно спецификации.
 
 
 ## 5. Тестирование и верификация
 
 Тестовый модуль вынесен в отдельный каталог `tests/`. Для обеспечения независимости от внешних библиотек написан легковесный заголовочный фреймворк `tests/test_framework.h`.
 
-Реализовано 10 тестовых наборов в `tests/test_lexer.c`:
+Реализовано 17 тестовых наборов в `tests/test_lexer.c`:
 1. `test_lexer_empty_and_whitespace`: обработка пустых строк, табуляций и множественных пробелов.
 2. `test_lexer_operators_and_maximal_munch`: проверка всех операторов грамматики и различения `&&` от `& &`, `>>` от `> >`.
 3. `test_lexer_simple_words`: проверка разбора обычных команд, флагов и путей.
@@ -145,12 +145,19 @@ to be continued...
 5. `test_lexer_double_quotes`: выборочное экранирование `\"`, `\\`, сохранение `\t`, пустые двойные кавычки.
 6. `test_lexer_word_concatenation`: склейка разнородных частей слова (`a"b c"d`, `'foo'"bar"`).
 7. `test_lexer_backslash_escaping`: экранированные пробелы, пайпы и точки с запятой.
-8. `test_lexer_line_continuation`: корректность переноса строк `\` + `\n`.
+8. `test_lexer_line_continuation`: корректность переноса строк `\` + `\n` и сохранение координат строк.
 9. `test_lexer_comments`: игнорирование комментариев после `#` и сохранение `#` в середине слова.
-10. `test_lexer_unclosed_quotes`: корректная генерация `TOKEN_ERROR` при отсутствии закрывающей кавычки.
+10. `test_lexer_unclosed_quotes`: корректная генерация `TOKEN_ERROR`, проверка координат и сообщений об ошибках при незакрытых кавычках.
+11. `test_lexer_trailing_backslash`: обработка одиночного `\` перед концом ввода с формированием `TOKEN_ERROR`.
+12. `test_lexer_token_positions`: проверка точности отслеживания номеров строк (`line`) и колонок (`column`).
+13. `test_lexer_comment_edge_cases`: комментарий сразу после точки с запятой (`;#`) и экранированный символ (`\#`).
+14. `test_lexer_multiline_quotes`: многострочные литералы в кавычках, корректность перехода на новые строки и финального `TOKEN_EOF`.
+15. `test_lexer_step_by_step_api`: пошаговый вызов `lexer_next_token()` для интеграции со следующим этапом (парсер).
+16. `test_lexer_comments_after_operators`: комментарии `#` сразу после любых операторов (`|#`, `&&#`, `||#`, `>#`, `<#`, `(#`, `)#`).
+17. `test_lexer_double_quote_special_escapes`: специальное правило ТЗ для двойных кавычек — экранирование `\"`, `\\`, `\\\n` и сохранение литеральных `\$`, ``\` ``, `\a`.
 
 ### Результаты тестирования:
-- Все 10 тестов проходят успешно:
+- Все 17 тестов проходят успешно:
   ```
   === Running Suite: Lexer Tests ===
     [RUN]  test_lexer_empty_and_whitespace
@@ -173,14 +180,28 @@ to be continued...
     [PASS] test_lexer_comments
     [RUN]  test_lexer_unclosed_quotes
     [PASS] test_lexer_unclosed_quotes
-  Summary: 10 run, 0 failed
+    [RUN]  test_lexer_trailing_backslash
+    [PASS] test_lexer_trailing_backslash
+    [RUN]  test_lexer_token_positions
+    [PASS] test_lexer_token_positions
+    [RUN]  test_lexer_comment_edge_cases
+    [PASS] test_lexer_comment_edge_cases
+    [RUN]  test_lexer_multiline_quotes
+    [PASS] test_lexer_multiline_quotes
+    [RUN]  test_lexer_step_by_step_api
+    [PASS] test_lexer_step_by_step_api
+    [RUN]  test_lexer_comments_after_operators
+    [PASS] test_lexer_comments_after_operators
+    [RUN]  test_lexer_double_quote_special_escapes
+    [PASS] test_lexer_double_quote_special_escapes
+  Summary: 17 run, 0 failed
   ```
 - **Проверка утечек памяти (Valgrind)**:
   Запуск `valgrind --leak-check=full --track-origins=yes ./build/test_runner`:
   ```
   HEAP SUMMARY:
       in use at exit: 0 bytes in 0 blocks
-      total heap usage: 61 allocs, 61 frees, 10,905 bytes allocated
+    total heap usage: 115 allocs, 115 frees, 17,431 bytes allocated
   All heap blocks were freed -- no leaks are possible
   ERROR SUMMARY: 0 errors from 0 contexts
   ```
@@ -218,5 +239,4 @@ make clean
 
 
 ## 7. Известные ограничения
-
-На текущем этапе сформирован только поток лексем; синтаксический анализ и построение AST будут реализованы на этапе 2.
+Программа находится на стадии лексического анализа: команды пока не исполняются (запуск без отладочных флагов возвращает 0), синтаксический анализ (парсер), построение AST и исполнение команд (fork/exec) будут реализованы на следующих этапах.

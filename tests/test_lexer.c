@@ -16,7 +16,6 @@ void test_lexer_empty_and_whitespace(void) {
 
 void test_lexer_operators_and_maximal_munch(void) {
     bool has_error = false;
-    // Test both single and double-character operators
     token_array_t tokens = lexer_tokenize_all("| || & && ; ( ) < > >> & & > >", &has_error);
 
     ASSERT(!has_error);
@@ -52,11 +51,9 @@ void test_lexer_operators_and_maximal_munch(void) {
     ASSERT_EQ(tokens.items[9].type, TOKEN_DGREATER);
     ASSERT_STR_EQ(tokens.items[9].value, ">>");
 
-    // & & should produce two TOKEN_AMPERSAND, not TOKEN_AND_IF
     ASSERT_EQ(tokens.items[10].type, TOKEN_AMPERSAND);
     ASSERT_EQ(tokens.items[11].type, TOKEN_AMPERSAND);
 
-    // > > should produce two TOKEN_GREATER, not TOKEN_DGREATER
     ASSERT_EQ(tokens.items[12].type, TOKEN_GREATER);
     ASSERT_EQ(tokens.items[13].type, TOKEN_GREATER);
 
@@ -91,7 +88,6 @@ void test_lexer_simple_words(void) {
 
 void test_lexer_single_quotes(void) {
     bool has_error = false;
-    // All characters inside single quotes preserve their literal values
     token_array_t tokens = lexer_tokenize_all("'hello world' '|&;<>' 'a\\b' ''", &has_error);
 
     ASSERT(!has_error);
@@ -117,7 +113,6 @@ void test_lexer_single_quotes(void) {
 
 void test_lexer_double_quotes(void) {
     bool has_error = false;
-    // Double quotes: backslash escapes \", \\, \n; retains literal value before any other char
     token_array_t tokens = lexer_tokenize_all("\"hello world\" \"foo\\\"bar\" \"foo\\\\bar\" \"a\\tb\" \"\"", &has_error);
 
     ASSERT(!has_error);
@@ -132,11 +127,9 @@ void test_lexer_double_quotes(void) {
     ASSERT_EQ(tokens.items[2].type, TOKEN_WORD);
     ASSERT_STR_EQ(tokens.items[2].value, "foo\\bar");
 
-    // \t is not special in bash double quotes, \ stays literal
     ASSERT_EQ(tokens.items[3].type, TOKEN_WORD);
     ASSERT_STR_EQ(tokens.items[3].value, "a\\tb");
 
-    // Empty double quotes produce zero-length word
     ASSERT_EQ(tokens.items[4].type, TOKEN_WORD);
     ASSERT_STR_EQ(tokens.items[4].value, "");
 
@@ -147,7 +140,6 @@ void test_lexer_double_quotes(void) {
 
 void test_lexer_word_concatenation(void) {
     bool has_error = false;
-    // Quotes do not split words: a"b c"d -> ab cd
     token_array_t tokens = lexer_tokenize_all("a\"b c\"d 'foo'\"bar\"baz prefix\"\"suffix", &has_error);
 
     ASSERT(!has_error);
@@ -190,7 +182,6 @@ void test_lexer_backslash_escaping(void) {
 
 void test_lexer_line_continuation(void) {
     bool has_error = false;
-    // Line continuation with \<newline> inside and outside words
     token_array_t tokens = lexer_tokenize_all("echo \\\nhello foo\\\nbar", &has_error);
 
     ASSERT(!has_error);
@@ -198,12 +189,18 @@ void test_lexer_line_continuation(void) {
 
     ASSERT_EQ(tokens.items[0].type, TOKEN_WORD);
     ASSERT_STR_EQ(tokens.items[0].value, "echo");
+    ASSERT_EQ(tokens.items[0].line, 1);
+    ASSERT_EQ(tokens.items[0].column, 1);
 
     ASSERT_EQ(tokens.items[1].type, TOKEN_WORD);
     ASSERT_STR_EQ(tokens.items[1].value, "hello");
+    ASSERT_EQ(tokens.items[1].line, 2);
+    ASSERT_EQ(tokens.items[1].column, 1);
 
     ASSERT_EQ(tokens.items[2].type, TOKEN_WORD);
     ASSERT_STR_EQ(tokens.items[2].value, "foobar");
+    ASSERT_EQ(tokens.items[2].line, 2);
+    ASSERT_EQ(tokens.items[2].column, 7);
 
     ASSERT_EQ(tokens.items[3].type, TOKEN_EOF);
 
@@ -212,7 +209,6 @@ void test_lexer_line_continuation(void) {
 
 void test_lexer_comments(void) {
     bool has_error = false;
-    // # at word beginning is comment; # inside a word is part of word
     token_array_t tokens = lexer_tokenize_all("echo hi # this is comment\nfoo#bar \"#not_comment\"", &has_error);
 
     ASSERT(!has_error);
@@ -239,21 +235,219 @@ void test_lexer_comments(void) {
 
 void test_lexer_unclosed_quotes(void) {
     bool has_error = false;
-
-    // Unclosed single quote
     token_array_t tokens1 = lexer_tokenize_all("echo 'unclosed", &has_error);
     ASSERT(has_error);
     ASSERT_EQ(tokens1.count, 2);
     ASSERT_EQ(tokens1.items[0].type, TOKEN_WORD);
     ASSERT_EQ(tokens1.items[1].type, TOKEN_ERROR);
+    ASSERT_EQ(tokens1.items[1].line, 1);
+    ASSERT_EQ(tokens1.items[1].column, 6);
+    ASSERT_STR_EQ(tokens1.items[1].value, "unexpected EOF while looking for matching `'`");
     token_array_free(&tokens1);
 
-    // Unclosed double quote
     has_error = false;
     token_array_t tokens2 = lexer_tokenize_all("echo \"unclosed", &has_error);
     ASSERT(has_error);
     ASSERT_EQ(tokens2.count, 2);
     ASSERT_EQ(tokens2.items[0].type, TOKEN_WORD);
     ASSERT_EQ(tokens2.items[1].type, TOKEN_ERROR);
+    ASSERT_EQ(tokens2.items[1].line, 1);
+    ASSERT_EQ(tokens2.items[1].column, 6);
+    ASSERT_STR_EQ(tokens2.items[1].value, "unexpected EOF while looking for matching `\"`");
+    token_array_free(&tokens2);
+}
+
+void test_lexer_trailing_backslash(void) {
+    bool has_error = false;
+
+    token_array_t tokens1 = lexer_tokenize_all("echo abc\\", &has_error);
+    ASSERT(has_error);
+    ASSERT_EQ(tokens1.count, 2);
+    ASSERT_EQ(tokens1.items[0].type, TOKEN_WORD);
+    ASSERT_STR_EQ(tokens1.items[0].value, "echo");
+    ASSERT_EQ(tokens1.items[1].type, TOKEN_ERROR);
+    ASSERT_EQ(tokens1.items[1].line, 1);
+    ASSERT_EQ(tokens1.items[1].column, 6);
+    ASSERT_STR_EQ(tokens1.items[1].value, "unexpected EOF after backslash");
+    token_array_free(&tokens1);
+
+    has_error = false;
+    token_array_t tokens2 = lexer_tokenize_all("\\", &has_error);
+    ASSERT(has_error);
+    ASSERT_EQ(tokens2.count, 1);
+    ASSERT_EQ(tokens2.items[0].type, TOKEN_ERROR);
+    ASSERT_EQ(tokens2.items[0].line, 1);
+    ASSERT_EQ(tokens2.items[0].column, 1);
+    ASSERT_STR_EQ(tokens2.items[0].value, "unexpected EOF after backslash");
+    token_array_free(&tokens2);
+}
+
+void test_lexer_token_positions(void) {
+    bool has_error = false;
+    token_array_t tokens = lexer_tokenize_all("ls -la\ncat | grep", &has_error);
+
+    ASSERT(!has_error);
+    ASSERT_EQ(tokens.count, 7);
+
+    ASSERT_EQ(tokens.items[0].line, 1);
+    ASSERT_EQ(tokens.items[0].column, 1);
+
+    ASSERT_EQ(tokens.items[1].line, 1);
+    ASSERT_EQ(tokens.items[1].column, 4);
+
+    ASSERT_EQ(tokens.items[2].line, 1);
+    ASSERT_EQ(tokens.items[2].column, 7);
+
+    ASSERT_EQ(tokens.items[3].line, 2);
+    ASSERT_EQ(tokens.items[3].column, 1);
+
+    ASSERT_EQ(tokens.items[4].line, 2);
+    ASSERT_EQ(tokens.items[4].column, 5);
+
+    ASSERT_EQ(tokens.items[5].line, 2);
+    ASSERT_EQ(tokens.items[5].column, 7);
+
+    ASSERT_EQ(tokens.items[6].type, TOKEN_EOF);
+
+    token_array_free(&tokens);
+}
+
+void test_lexer_comment_edge_cases(void) {
+    bool has_error = false;
+
+    token_array_t tokens1 = lexer_tokenize_all("echo x;#comment", &has_error);
+    ASSERT(!has_error);
+    ASSERT_EQ(tokens1.count, 4);
+    ASSERT_EQ(tokens1.items[0].type, TOKEN_WORD);
+    ASSERT_STR_EQ(tokens1.items[0].value, "echo");
+    ASSERT_EQ(tokens1.items[1].type, TOKEN_WORD);
+    ASSERT_STR_EQ(tokens1.items[1].value, "x");
+    ASSERT_EQ(tokens1.items[2].type, TOKEN_SEMICOLON);
+    ASSERT_EQ(tokens1.items[3].type, TOKEN_EOF);
+    token_array_free(&tokens1);
+
+    has_error = false;
+    token_array_t tokens2 = lexer_tokenize_all("\\#not_comment", &has_error);
+    ASSERT(!has_error);
+    ASSERT_EQ(tokens2.count, 2);
+    ASSERT_EQ(tokens2.items[0].type, TOKEN_WORD);
+    ASSERT_STR_EQ(tokens2.items[0].value, "#not_comment");
+    ASSERT_EQ(tokens2.items[1].type, TOKEN_EOF);
+    token_array_free(&tokens2);
+}
+
+void test_lexer_multiline_quotes(void) {
+    bool has_error = false;
+    token_array_t tokens = lexer_tokenize_all("\"line1\nline2\"\nnext", &has_error);
+
+    ASSERT(!has_error);
+    ASSERT_EQ(tokens.count, 4);
+    ASSERT_EQ(tokens.items[0].type, TOKEN_WORD);
+    ASSERT_STR_EQ(tokens.items[0].value, "line1\nline2");
+    ASSERT_EQ(tokens.items[0].line, 1);
+    ASSERT_EQ(tokens.items[0].column, 1);
+
+    ASSERT_EQ(tokens.items[1].type, TOKEN_NEWLINE);
+    ASSERT_EQ(tokens.items[1].line, 2);
+    ASSERT_EQ(tokens.items[1].column, 7);
+
+    ASSERT_EQ(tokens.items[2].type, TOKEN_WORD);
+    ASSERT_STR_EQ(tokens.items[2].value, "next");
+    ASSERT_EQ(tokens.items[2].line, 3);
+    ASSERT_EQ(tokens.items[2].column, 1);
+
+    ASSERT_EQ(tokens.items[3].type, TOKEN_EOF);
+    ASSERT_EQ(tokens.items[3].line, 3);
+    ASSERT_EQ(tokens.items[3].column, 5);
+
+    token_array_free(&tokens);
+}
+
+void test_lexer_step_by_step_api(void) {
+    lexer_t l = lexer_init("echo hi");
+
+    token_t t1 = lexer_next_token(&l);
+    ASSERT_EQ(t1.type, TOKEN_WORD);
+    ASSERT_STR_EQ(t1.value, "echo");
+    token_free(&t1);
+
+    token_t t2 = lexer_next_token(&l);
+    ASSERT_EQ(t2.type, TOKEN_WORD);
+    ASSERT_STR_EQ(t2.value, "hi");
+    token_free(&t2);
+
+    token_t t3 = lexer_next_token(&l);
+    ASSERT_EQ(t3.type, TOKEN_EOF);
+    token_free(&t3);
+
+    lexer_destroy(&l);
+}
+
+void test_lexer_comments_after_operators(void) {
+    bool has_error = false;
+    token_array_t t1 = lexer_tokenize_all("a |#comment\nb", &has_error);
+    ASSERT(!has_error);
+    ASSERT_EQ(t1.count, 5);
+    ASSERT_EQ(t1.items[0].type, TOKEN_WORD);
+    ASSERT_STR_EQ(t1.items[0].value, "a");
+    ASSERT_EQ(t1.items[1].type, TOKEN_PIPE);
+    ASSERT_EQ(t1.items[2].type, TOKEN_NEWLINE);
+    ASSERT_EQ(t1.items[3].type, TOKEN_WORD);
+    ASSERT_STR_EQ(t1.items[3].value, "b");
+    ASSERT_EQ(t1.items[4].type, TOKEN_EOF);
+    token_array_free(&t1);
+
+    token_array_t t2 = lexer_tokenize_all("cmd1 &&#comment1\ncmd2 ||#comment2\ncmd3", &has_error);
+    ASSERT(!has_error);
+    ASSERT_EQ(t2.count, 8);
+    ASSERT_EQ(t2.items[0].type, TOKEN_WORD);
+    ASSERT_EQ(t2.items[1].type, TOKEN_AND_IF);
+    ASSERT_EQ(t2.items[2].type, TOKEN_NEWLINE);
+    ASSERT_EQ(t2.items[3].type, TOKEN_WORD);
+    ASSERT_EQ(t2.items[4].type, TOKEN_OR_IF);
+    ASSERT_EQ(t2.items[5].type, TOKEN_NEWLINE);
+    ASSERT_EQ(t2.items[6].type, TOKEN_WORD);
+    ASSERT_EQ(t2.items[7].type, TOKEN_EOF);
+    token_array_free(&t2);
+
+    token_array_t t3 = lexer_tokenize_all("(>#c1\n<#c2\n)#c3", &has_error);
+    ASSERT(!has_error);
+    ASSERT_EQ(t3.count, 7);
+    ASSERT_EQ(t3.items[0].type, TOKEN_LPAREN);
+    ASSERT_EQ(t3.items[1].type, TOKEN_GREATER);
+    ASSERT_EQ(t3.items[2].type, TOKEN_NEWLINE);
+    ASSERT_EQ(t3.items[3].type, TOKEN_LESS);
+    ASSERT_EQ(t3.items[4].type, TOKEN_NEWLINE);
+    ASSERT_EQ(t3.items[5].type, TOKEN_RPAREN);
+    ASSERT_EQ(t3.items[6].type, TOKEN_EOF);
+    token_array_free(&t3);
+}
+
+void test_lexer_double_quote_special_escapes(void) {
+    bool has_error = false;
+
+    token_array_t tokens = lexer_tokenize_all("\"\\$VAR\" \"\\`cmd\\`\" \"\\a\"", &has_error);
+    ASSERT(!has_error);
+    ASSERT_EQ(tokens.count, 4);
+
+    ASSERT_EQ(tokens.items[0].type, TOKEN_WORD);
+    ASSERT_STR_EQ(tokens.items[0].value, "\\$VAR");
+
+    ASSERT_EQ(tokens.items[1].type, TOKEN_WORD);
+    ASSERT_STR_EQ(tokens.items[1].value, "\\`cmd\\`");
+
+    ASSERT_EQ(tokens.items[2].type, TOKEN_WORD);
+    ASSERT_STR_EQ(tokens.items[2].value, "\\a");
+
+    ASSERT_EQ(tokens.items[3].type, TOKEN_EOF);
+    token_array_free(&tokens);
+
+    has_error = false;
+    token_array_t tokens2 = lexer_tokenize_all("\"escaped\\\"quote\\\\slash\\\nline\"", &has_error);
+    ASSERT(!has_error);
+    ASSERT_EQ(tokens2.count, 2);
+    ASSERT_EQ(tokens2.items[0].type, TOKEN_WORD);
+    ASSERT_STR_EQ(tokens2.items[0].value, "escaped\"quote\\slashline");
+    ASSERT_EQ(tokens2.items[1].type, TOKEN_EOF);
     token_array_free(&tokens2);
 }

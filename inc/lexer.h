@@ -25,7 +25,9 @@ lexer_t lexer_init(const char *input);
 void lexer_destroy(lexer_t *lexer);
 token_t lexer_next_token(lexer_t *lexer);
 token_array_t token_array_init(void);
-void token_array_push(token_array_t *arr, token_t tok);
+// Appends tok to arr. Takes full ownership of tok: on success, tok is moved into arr;
+// on allocation failure, tok is freed via token_free() and false is returned.
+bool token_array_push(token_array_t *arr, token_t tok);
 void token_array_free(token_array_t *arr);
 token_array_t lexer_tokenize_all(const char *input, bool *out_has_error);
 

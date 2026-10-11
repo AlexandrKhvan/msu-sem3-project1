@@ -2,7 +2,7 @@ CC ?= gcc
 
 # Auto-detect C23 standard flag (-std=c23 for GCC >= 14, Clang >= 18; fallback to -std=c2x for GCC 11-13)
 C_STD ?= $(shell $(CC) -std=c23 -E -x c /dev/null -o /dev/null 2>/dev/null && echo -std=c23 || echo -std=c2x)
-CFLAGS ?= $(C_STD) -Wall -Wextra -Werror -pedantic -D_POSIX_C_SOURCE=200809L -Iinc
+CFLAGS ?= $(C_STD) -Wall -Wextra -Werror -pedantic -D_POSIX_C_SOURCE=200809L -Iinc -MMD -MP
 DEBUG_FLAGS = -g3 -O0 -fsanitize=address,undefined -fno-omit-frame-pointer
 
 OBJ_DIR ?= obj
@@ -33,15 +33,16 @@ $(OBJ_DIR)/tests/%.o: tests/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-debug: CFLAGS += $(DEBUG_FLAGS)
-debug: clean $(TARGET)
+debug:
+	$(MAKE) clean
+	$(MAKE) CFLAGS="$(CFLAGS) $(DEBUG_FLAGS)" all
 
 test: $(TEST_TARGET)
 	@./$(TEST_TARGET)
 
-debug-test: CFLAGS += $(DEBUG_FLAGS)
-debug-test: clean $(TEST_TARGET)
-	@./$(TEST_TARGET)
+debug-test:
+	$(MAKE) clean
+	$(MAKE) CFLAGS="$(CFLAGS) $(DEBUG_FLAGS)" test
 
 $(TEST_TARGET): $(TEST_OBJ)
 	@mkdir -p $(BUILD_DIR)
@@ -49,3 +50,5 @@ $(TEST_TARGET): $(TEST_OBJ)
 
 clean:
 	rm -rf $(BUILD_DIR) $(OBJ_DIR)
+
+-include $(wildcard $(OBJ_DIR)/src/*.d $(OBJ_DIR)/tests/*.d)

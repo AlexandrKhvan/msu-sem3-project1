@@ -10,19 +10,32 @@ static char *read_all_from_stdin(void) {
     size_t len = 0;
     char *buf = malloc(cap);
     if (!buf) {
+        shell_error("out of memory");
         return nullptr;
     }
 
     char chunk[512];
     while (fgets(chunk, sizeof(chunk), stdin)) {
         size_t chunk_len = strlen(chunk);
-        if (len + chunk_len + 1 > cap) {
-            size_t new_cap = cap * 2;
-            while (len + chunk_len + 1 > new_cap) {
+        if (chunk_len > SIZE_MAX - len - 1) {
+            shell_error("input too large");
+            free(buf);
+            return nullptr;
+        }
+
+        size_t required = len + chunk_len + 1;
+        if (required > cap) {
+            size_t new_cap = cap;
+            while (new_cap < required) {
+                if (new_cap > SIZE_MAX / 2) {
+                    new_cap = required;
+                    break;
+                }
                 new_cap *= 2;
             }
             char *new_buf = realloc(buf, new_cap);
             if (!new_buf) {
+                shell_error("out of memory");
                 free(buf);
                 return nullptr;
             }
@@ -32,6 +45,12 @@ static char *read_all_from_stdin(void) {
         memcpy(buf + len, chunk, chunk_len);
         len += chunk_len;
         buf[len] = '\0';
+    }
+
+    if (ferror(stdin)) {
+        shell_error("reading from stdin: %s", strerror(errno));
+        free(buf);
+        return nullptr;
     }
 
     if (len == 0) {
@@ -51,6 +70,10 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--dump-ast") == 0) {
             dump_ast = true;
         } else if (strcmp(argv[i], "-c") == 0) {
+            if (command_str != nullptr) {
+                shell_error("cannot specify multiple -c options");
+                return SHELL_EXIT_FAILURE;
+            }
             if (i + 1 < argc) {
                 command_str = argv[++i];
             } else {
@@ -67,12 +90,20 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (dump_tokens && dump_ast) {
+        shell_error("cannot specify both --dump-tokens and --dump-ast");
+        return SHELL_EXIT_FAILURE;
+    }
+
     char *allocated_input = nullptr;
     const char *input_to_process = command_str;
 
     if (!input_to_process) {
         allocated_input = read_all_from_stdin();
-        input_to_process = allocated_input ? allocated_input : "";
+        if (!allocated_input) {
+            return SHELL_EXIT_FAILURE;
+        }
+        input_to_process = allocated_input;
     }
 
     if (dump_tokens) {
@@ -85,7 +116,24 @@ int main(int argc, char **argv) {
 
         int exit_code = SHELL_EXIT_SUCCESS;
         if (has_error) {
-            shell_error("syntax error in input tokens");
+            const char *err = "syntax error in input tokens";
+            size_t err_line = 0;
+            size_t err_col = 0;
+            for (size_t i = 0; i < tokens.count; ++i) {
+                if (tokens.items[i].type == TOKEN_ERROR) {
+                    if (tokens.items[i].value) {
+                        err = tokens.items[i].value;
+                    }
+                    err_line = tokens.items[i].line;
+                    err_col = tokens.items[i].column;
+                    break;
+                }
+            }
+            if (err_line > 0) {
+                shell_error("line %zu, column %zu: %s", err_line, err_col, err);
+            } else {
+                shell_error("%s", err);
+            }
             exit_code = SHELL_EXIT_SYNTAX_ERROR;
         }
 
