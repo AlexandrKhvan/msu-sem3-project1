@@ -10,7 +10,12 @@
   - Поддержка отладочного режима `--dump-tokens`.
   - Покрытие тестами и валидация на отсутствие утечек памяти.
 
-- [ ] **Этап 2. Синтаксический анализатор (Парсер) и структуры данных AST**
+- [x] **Этап 2. Синтаксический анализатор (Парсер) и структуры данных AST**
+  - Проектирование и реализация узлов абстрактного синтаксического дерева (`inc/ast.h`, `src/ast.c`) на базе размеченного объединения (tagged union).
+  - Реализация парсера методом рекурсивного спуска (`inc/parser.h`, `src/parser.c`) согласно грамматике ТЗ.
+  - Поддержка отладочного режима `--dump-ast`.
+  - Строгое управление памятью (полная очистка частичных деревьев при синтаксических ошибках и отказах аллокации) и разделение кодов возврата (`2` при синтаксической ошибке, `1` при ошибке выделения памяти).
+  - Покрытие модульными тестами (`tests/test_parser.c`) и проверка через ASan/UBSan и Valgrind.
 
 - [ ] **Этап 3. Выполнение простых команд и встроенные команды**
 
@@ -23,7 +28,7 @@
 - [ ] **Этап 7. Итоговая интеграция, тестирование и оптимизация**
 
 
-## 1. Перечень реализованных возможностей (Этап 1)
+## 1. Перечень реализованных возможностей (Этапы 1–2)
 
 ### Базовая часть
 - [x] Модульная организация проекта с изоляцией объектных файлов (`obj/`) и исполняемых файлов (`build/`).
@@ -40,6 +45,13 @@
   - Поддержка пустых аргументов нулевой длины (`""`, `''`).
   - Диагностика незакрытых кавычек с кодом возврата `2`.
 - [x] Отладочный режим `--dump-tokens` для проверки потока лексем при вызове с `-c` или через `stdin`.
+- [x] Синтаксический анализ и построение AST:
+  - Представление простых команд с аргументами (`argv`) и перенаправлениями (`<`, `>`, `>>`) в произвольной позиции внутри команды.
+  - Конвейеры (`|`), логические списки (`&&`, `||` с одинаковым приоритетом и левой ассоциативностью).
+  - Списки команд (`;`, `&`, `\n`), привязка фонового выполнения (`NODE_BACKGROUND`) к предшествующему элементу `and_or`, поддержка необязательного завершающего `;` или `&`.
+  - Группировка в подоболочке `( list )` с поддержкой внешних перенаправлений `( list ) > file`.
+  - Диагностика синтаксических ошибок с указанием строки и столбца и возвратом кода `2` (и кода `1` при нехватке памяти).
+- [x] Отладочный режим `--dump-ast` для визуализации построенного синтаксического дерева.
 
 ### Дополнительные задания
 
@@ -69,7 +81,7 @@ to be continued...
  Код возврата
 ```
 
-Текущее состояние архитектуры проекта (реализована первая фаза):
+Текущее состояние архитектуры проекта (реализованы этапы 1 и 2):
 
 ```
 Строка ввода (из stdin или аргумента -c)
@@ -78,11 +90,15 @@ to be continued...
         ↓
    inc/token.h, src/token.c   (Поток структур token_t)
         ↓
-   [ Будущий модуль парсера ]
+   inc/parser.h, src/parser.c (Рекурсивный спуск по грамматике)
+        ↓
+   inc/ast.h, src/ast.c       (Дерево узлов ast_node_t)
+        ↓
+   [ Будущий модуль исполнителя ]
 ```
 
 
-## 4. Реализация модулей первого этапа
+## 4. Реализация модулей (Этапы 1–2)
 
 ### `inc/common.h`
 Заголовочный файл общих определений.
@@ -124,20 +140,36 @@ to be continued...
   5. *Пустые кавычки*: конструкции `""` или `''` создают слово нулевой длины (флаг `quote_seen` фиксирует факт наличия слова, возвращая валидную пустую строку `""`).
   6. *Комментарии*: символ `#` распознается как начало комментария только если он стоит в начале слова (после пробелов или в начале строки). Все символы до конца строки (`\n`) или EOF отбрасываются. Символ `#` внутри слова (`echo foo#bar`) обрабатывается как обычный символ слова.
 - **Динамический массив `token_array_t`**:
-  Служит для пакетной сборки токенов функцией `lexer_tokenize_all`. Обеспечивает и аккуратное освобождение памяти через `token_array_free`.
+  Служит для пакетной сборки токенов функцией `lexer_tokenize_all`. Обеспечивает аккуратное освобождение памяти через `token_array_free` и фиксирует флаг `oom` при ошибках аллокации.
+
+### `inc/ast.h` и `src/ast.c`
+Модуль абстрактного синтаксического дерева (AST).
+- Узел дерева `ast_node_t` реализован как размеченное объединение (`tagged union`), состоящее из поля `ast_node_type_t type` и объединения `union as` с четырьмя вариантами представления данных:
+  - `NODE_COMMAND` (`command`): массив аргументов `argv` (завершающийся `nullptr` для прямой передачи в `execvp`), количество слов `argc` и массив перенаправлений `redirs` (`REDIR_INPUT`, `REDIR_OUTPUT`, `REDIR_APPEND`).
+  - `NODE_PIPELINE` (`pipeline`): динамический массив указателей на дочерние команды `commands` и их количество `count`.
+  - `NODE_AND`, `NODE_OR`, `NODE_SEQUENCE`, `NODE_BACKGROUND` (`binary`): бинарные и унарные связки с указателями `left` и `right`. Для фонового выполнения `cmd &` создается узел `NODE_BACKGROUND(cmd, nullptr)`.
+  - `NODE_SUBSHELL` (`subshell`): указатель на вложенное дерево `body` и массив внешних перенаправлений `redirs`.
+- Функции `ast_node_free()` и `ast_print()` рекурсивно освобождают память и выводят наглядное иерархическое представление дерева для флага `--dump-ast`.
+
+### `inc/parser.h` и `src/parser.c`
+Модуль синтаксического анализа.
+- Реализован методом рекурсивного спуска в точном соответствии с иерархией приоритетов грамматики ТЗ:
+  `parser_parse` $\to$ `parse_list` (`;`, `&`, `\n`) $\to$ `parse_and_or` (`&&`, `||`) $\to$ `parse_pipeline` (`|`) $\to$ `parse_command` $\to$ `parse_subshell` / `parse_simple_command`.
+- Оператор `&` привязывается непосредственно к предшествующему элементу `and_or` (`NODE_BACKGROUND(item, nullptr)`), а элементы списка соединяются последовательно через `NODE_SEQUENCE`. Например, `a ; b & c` образует последовательность из `a`, `NODE_BACKGROUND(b)` и `c`.
+- Обеспечена транзакционность разбора: при любой синтаксической ошибке или отказе `malloc`/`realloc` все частично построенные поддеревья и буферы немедленно освобождаются, а `parser_parse()` гарантированно возвращает `nullptr`.
 
 ### `src/main.c`
 Точка входа.
 - Функция `read_all_from_stdin` динамически считывает входные данные произвольного объема из стандартного потока блоками через `fgets` и `realloc` с контролем целочисленного переполнения (`size_t`).
-- Обрабатывает параметры командной строки `-c`, `--dump-tokens`, `--dump-ast`, `--help`. Конфликтующие опции (например, повторный `-c` или одновременный `--dump-tokens` и `--dump-ast`) отвергаются с кодом возврата `1`.
-- При наличии синтаксических ошибок лексера (например, незакрытая кавычка или незавершенный backslash) выводит позицию и диагностическое сообщение в stderr и завершает работу с кодом `2` согласно спецификации.
+- Обрабатывает параметры командной строки `-c`, `--dump-tokens`, `--dump-ast`, `--help`. Конфликтующие опции отвергаются с кодом возврата `1`.
+- Разграничивает синтаксические ошибки лексера/парсера (код возврата `2`, `SHELL_EXIT_SYNTAX_ERROR`) и отказы выделения памяти (код возврата `1`, `SHELL_EXIT_FAILURE`).
 
 
 ## 5. Тестирование и верификация
 
 Тестовый модуль вынесен в отдельный каталог `tests/`. Для обеспечения независимости от внешних библиотек написан легковесный заголовочный фреймворк `tests/test_framework.h`.
 
-Реализовано 17 тестовых наборов в `tests/test_lexer.c`:
+Реализовано 17 тестовых наборов лексера в `tests/test_lexer.c`:
 1. `test_lexer_empty_and_whitespace`: обработка пустых строк, табуляций и множественных пробелов.
 2. `test_lexer_operators_and_maximal_munch`: проверка всех операторов грамматики и различения `&&` от `& &`, `>>` от `> >`.
 3. `test_lexer_simple_words`: проверка разбора обычных команд, флагов и путей.
@@ -152,61 +184,66 @@ to be continued...
 12. `test_lexer_token_positions`: проверка точности отслеживания номеров строк (`line`) и колонок (`column`).
 13. `test_lexer_comment_edge_cases`: комментарий сразу после точки с запятой (`;#`) и экранированный символ (`\#`).
 14. `test_lexer_multiline_quotes`: многострочные литералы в кавычках, корректность перехода на новые строки и финального `TOKEN_EOF`.
-15. `test_lexer_step_by_step_api`: пошаговый вызов `lexer_next_token()` для интеграции со следующим этапом (парсер).
+15. `test_lexer_step_by_step_api`: пошаговый вызов `lexer_next_token()` для интеграции с парсером.
 16. `test_lexer_comments_after_operators`: комментарии `#` сразу после любых операторов (`|#`, `&&#`, `||#`, `>#`, `<#`, `(#`, `)#`).
 17. `test_lexer_double_quote_special_escapes`: специальное правило ТЗ для двойных кавычек — экранирование `\"`, `\\`, `\\\n` и сохранение литеральных `\$`, ``\` ``, `\a`.
 
+Реализовано 11 тестовых наборов парсера в `tests/test_parser.c`:
+1. `test_parser_simple_command`: проверка формирования `NODE_COMMAND`, `argc` и `nullptr`-терминированного `argv`.
+2. `test_parser_redirections_various_positions`: перенаправления `<`, `>`, `>>` перед командой, в середине и в конце аргументов.
+3. `test_parser_pipeline`: цепочка конвейеров `cat file | grep foo | wc -l`.
+4. `test_parser_logical_operators_associativity`: проверка левой ассоциативности `cmdA && cmdB || cmdC` $\to$ `(cmdA && cmdB) || cmdC`.
+5. `test_parser_precedence_pipeline_over_logical`: приоритет `|` над `&&` и `||` (`a | b && c | d`).
+6. `test_parser_list_sequence_and_background`: проверка структуры списков для комбинаций `cmd1 ; cmd2 & cmd3`, `a & b ; c` и `a & b & c`.
+7. `test_parser_trailing_separators`: одиночные команды с завершающим `;` и `&`.
+8. `test_parser_subshell`: разбор подоболочки с внешним перенаправлением `(a ; b) > out`.
+9. `test_parser_nested_subshell_in_pipeline`: подоболочки как элементы конвейера `(a | b) | (c ; d)`.
+10. `test_parser_empty_and_whitespace`: пустой ввод и строки только с комментариями возвращают `nullptr` без ошибки.
+11. `test_parser_syntax_errors`: набор из 12 негативных сценариев (оборванные операторы `|`, `&&`, `;;`, `& ;`, редирект без файла или без команды, незакрытые и пустые скобки, ошибка во втором элементе списка `a ; b |` без утечки частичного AST).
+
 ### Результаты тестирования:
-- Все 17 тестов проходят успешно:
+- Все 28 тестов (17 тестов лексера + 11 тестов парсера) проходят успешно:
   ```
   === Running Suite: Lexer Tests ===
-    [RUN]  test_lexer_empty_and_whitespace
-    [PASS] test_lexer_empty_and_whitespace
-    [RUN]  test_lexer_operators_and_maximal_munch
-    [PASS] test_lexer_operators_and_maximal_munch
-    [RUN]  test_lexer_simple_words
-    [PASS] test_lexer_simple_words
-    [RUN]  test_lexer_single_quotes
-    [PASS] test_lexer_single_quotes
-    [RUN]  test_lexer_double_quotes
-    [PASS] test_lexer_double_quotes
-    [RUN]  test_lexer_word_concatenation
-    [PASS] test_lexer_word_concatenation
-    [RUN]  test_lexer_backslash_escaping
-    [PASS] test_lexer_backslash_escaping
-    [RUN]  test_lexer_line_continuation
-    [PASS] test_lexer_line_continuation
-    [RUN]  test_lexer_comments
-    [PASS] test_lexer_comments
-    [RUN]  test_lexer_unclosed_quotes
-    [PASS] test_lexer_unclosed_quotes
-    [RUN]  test_lexer_trailing_backslash
-    [PASS] test_lexer_trailing_backslash
-    [RUN]  test_lexer_token_positions
-    [PASS] test_lexer_token_positions
-    [RUN]  test_lexer_comment_edge_cases
-    [PASS] test_lexer_comment_edge_cases
-    [RUN]  test_lexer_multiline_quotes
-    [PASS] test_lexer_multiline_quotes
-    [RUN]  test_lexer_step_by_step_api
-    [PASS] test_lexer_step_by_step_api
-    [RUN]  test_lexer_comments_after_operators
-    [PASS] test_lexer_comments_after_operators
-    [RUN]  test_lexer_double_quote_special_escapes
-    [PASS] test_lexer_double_quote_special_escapes
+  ...
   Summary: 17 run, 0 failed
+
+  === Running Suite: Parser Tests ===
+    [RUN]  test_parser_simple_command
+    [PASS] test_parser_simple_command
+    [RUN]  test_parser_redirections_various_positions
+    [PASS] test_parser_redirections_various_positions
+    [RUN]  test_parser_pipeline
+    [PASS] test_parser_pipeline
+    [RUN]  test_parser_logical_operators_associativity
+    [PASS] test_parser_logical_operators_associativity
+    [RUN]  test_parser_precedence_pipeline_over_logical
+    [PASS] test_parser_precedence_pipeline_over_logical
+    [RUN]  test_parser_list_sequence_and_background
+    [PASS] test_parser_list_sequence_and_background
+    [RUN]  test_parser_trailing_separators
+    [PASS] test_parser_trailing_separators
+    [RUN]  test_parser_subshell
+    [PASS] test_parser_subshell
+    [RUN]  test_parser_nested_subshell_in_pipeline
+    [PASS] test_parser_nested_subshell_in_pipeline
+    [RUN]  test_parser_empty_and_whitespace
+    [PASS] test_parser_empty_and_whitespace
+    [RUN]  test_parser_syntax_errors
+    [PASS] test_parser_syntax_errors
+  Summary: 28 run, 0 failed
   ```
 - **Проверка утечек памяти (Valgrind)**:
-  Запуск `valgrind --leak-check=full --track-origins=yes ./build/test_runner`:
+  Запуск `valgrind --leak-check=full --error-exitcode=1 ./build/test_runner`:
   ```
   HEAP SUMMARY:
       in use at exit: 0 bytes in 0 blocks
-    total heap usage: 115 allocs, 115 frees, 17,431 bytes allocated
+    total heap usage: 450 allocs, 450 frees, 40,438 bytes allocated
   All heap blocks were freed -- no leaks are possible
   ERROR SUMMARY: 0 errors from 0 contexts
   ```
 - **Проверка с санитайзерами**:
-  Сборка с `-fsanitize=address,undefined` проходит без ошибок.
+  Сборка и прогон тестов через `make debug-test` (`-fsanitize=address,undefined`) на GCC и Clang проходят без предупреждений и ошибок.
 
 
 ## 6. Инструкция по сборке и запуску
@@ -232,11 +269,12 @@ make test
 make clean
 ```
 
-Пример вызова лексера в отладочном режиме:
+Примеры вызова в отладочных режимах:
 ```bash
 ./build/mysh --dump-tokens -c 'echo "hello world" | grep hello && cat < in > out >> log ; (ls) # test'
+./build/mysh --dump-ast -c '(cat < in | grep foo) && echo ok & echo next'
 ```
 
 
 ## 7. Известные ограничения
-Программа находится на стадии лексического анализа: команды пока не исполняются (запуск без отладочных флагов возвращает 0), синтаксический анализ (парсер), построение AST и исполнение команд (fork/exec) будут реализованы на следующих этапах.
+Реализованы лексический и синтаксический анализаторы (этапы 1 и 2). Непосредственное исполнение построенного AST (системные вызовы `fork`, `execvp`, `pipe`, `dup2`, `waitpid` и встроенные команды) будет реализовано на следующих этапах.

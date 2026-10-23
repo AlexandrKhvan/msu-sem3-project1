@@ -1,5 +1,7 @@
 #include "common.h"
 #include "lexer.h"
+#include "ast.h"
+#include "parser.h"
 
 static void print_usage(const char *progname) {
     fprintf(stderr, "Usage: %s [-c command | --dump-tokens | --dump-ast]\n", progname);
@@ -59,6 +61,32 @@ static char *read_all_from_stdin(void) {
     return buf;
 }
 
+static int report_lexer_error(const token_array_t *tokens) {
+    if (tokens->oom) {
+        shell_error("out of memory");
+        return SHELL_EXIT_FAILURE;
+    }
+    const char *err = "syntax error in input tokens";
+    size_t err_line = 0;
+    size_t err_col = 0;
+    for (size_t i = 0; i < tokens->count; ++i) {
+        if (tokens->items[i].type == TOKEN_ERROR) {
+            if (tokens->items[i].value) {
+                err = tokens->items[i].value;
+            }
+            err_line = tokens->items[i].line;
+            err_col = tokens->items[i].column;
+            break;
+        }
+    }
+    if (err_line > 0) {
+        shell_error("line %zu, column %zu: %s", err_line, err_col, err);
+    } else {
+        shell_error("%s", err);
+    }
+    return SHELL_EXIT_SYNTAX_ERROR;
+}
+
 int main(int argc, char **argv) {
     bool dump_tokens = false;
     bool dump_ast = false;
@@ -116,25 +144,7 @@ int main(int argc, char **argv) {
 
         int exit_code = SHELL_EXIT_SUCCESS;
         if (has_error) {
-            const char *err = "syntax error in input tokens";
-            size_t err_line = 0;
-            size_t err_col = 0;
-            for (size_t i = 0; i < tokens.count; ++i) {
-                if (tokens.items[i].type == TOKEN_ERROR) {
-                    if (tokens.items[i].value) {
-                        err = tokens.items[i].value;
-                    }
-                    err_line = tokens.items[i].line;
-                    err_col = tokens.items[i].column;
-                    break;
-                }
-            }
-            if (err_line > 0) {
-                shell_error("line %zu, column %zu: %s", err_line, err_col, err);
-            } else {
-                shell_error("%s", err);
-            }
-            exit_code = SHELL_EXIT_SYNTAX_ERROR;
+            exit_code = report_lexer_error(&tokens);
         }
 
         token_array_free(&tokens);
@@ -145,15 +155,46 @@ int main(int argc, char **argv) {
     }
 
     if (dump_ast) {
-        // AST dump will be implemented later
-        shell_error("--dump-ast is not yet implemented (pending parser stage)");
+        bool lex_err = false;
+        token_array_t tokens = lexer_tokenize_all(input_to_process, &lex_err);
+        if (lex_err) {
+            int exit_code = report_lexer_error(&tokens);
+            token_array_free(&tokens);
+            if (allocated_input) {
+                free(allocated_input);
+            }
+            return exit_code;
+        }
+
+        parser_t parser = parser_init(tokens.items, tokens.count);
+        ast_node_t *root = parser_parse(&parser);
+
+        int exit_code = SHELL_EXIT_SUCCESS;
+        if (parser.has_error) {
+            if (parser.oom) {
+                shell_error("out of memory");
+                exit_code = SHELL_EXIT_FAILURE;
+            } else {
+                if (parser.error_line > 0) {
+                    shell_error("line %zu, column %zu: %s", parser.error_line, parser.error_col,
+                                parser.error_msg ? parser.error_msg : "syntax error");
+                } else {
+                    shell_error("%s", parser.error_msg ? parser.error_msg : "syntax error");
+                }
+                exit_code = SHELL_EXIT_SYNTAX_ERROR;
+            }
+        } else if (root) {
+            ast_print(root, 0, stdout);
+        }
+
+        ast_node_free(root);
+        parser_destroy(&parser);
+        token_array_free(&tokens);
         if (allocated_input) {
             free(allocated_input);
         }
-        return SHELL_EXIT_FAILURE;
+        return exit_code;
     }
-
-    (void)dump_ast;
 
     if (allocated_input) {
         free(allocated_input);

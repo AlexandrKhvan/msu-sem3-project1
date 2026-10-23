@@ -3,6 +3,7 @@
 int g_tests_run = 0;
 int g_tests_failed = 0;
 
+// Lexer
 void test_lexer_empty_and_whitespace(void);
 void test_lexer_operators_and_maximal_munch(void);
 void test_lexer_simple_words(void);
@@ -20,6 +21,19 @@ void test_lexer_multiline_quotes(void);
 void test_lexer_step_by_step_api(void);
 void test_lexer_comments_after_operators(void);
 void test_lexer_double_quote_special_escapes(void);
+
+// Parser
+void test_parser_simple_command(void);
+void test_parser_redirections_various_positions(void);
+void test_parser_pipeline(void);
+void test_parser_logical_operators_associativity(void);
+void test_parser_precedence_pipeline_over_logical(void);
+void test_parser_list_sequence_and_background(void);
+void test_parser_trailing_separators(void);
+void test_parser_subshell(void);
+void test_parser_nested_subshell_in_pipeline(void);
+void test_parser_empty_and_whitespace(void);
+void test_parser_syntax_errors(void);
 
 int main(void) {
     TEST_SUITE_START("Lexer Tests");
@@ -41,6 +55,22 @@ int main(void) {
     RUN_TEST(test_lexer_step_by_step_api);
     RUN_TEST(test_lexer_comments_after_operators);
     RUN_TEST(test_lexer_double_quote_special_escapes);
+
+    TEST_SUITE_END();
+
+    TEST_SUITE_START("Parser Tests");
+
+    RUN_TEST(test_parser_simple_command);
+    RUN_TEST(test_parser_redirections_various_positions);
+    RUN_TEST(test_parser_pipeline);
+    RUN_TEST(test_parser_logical_operators_associativity);
+    RUN_TEST(test_parser_precedence_pipeline_over_logical);
+    RUN_TEST(test_parser_list_sequence_and_background);
+    RUN_TEST(test_parser_trailing_separators);
+    RUN_TEST(test_parser_subshell);
+    RUN_TEST(test_parser_nested_subshell_in_pipeline);
+    RUN_TEST(test_parser_empty_and_whitespace);
+    RUN_TEST(test_parser_syntax_errors);
 
     TEST_SUITE_END();
 

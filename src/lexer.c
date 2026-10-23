@@ -81,6 +81,7 @@ lexer_t lexer_init(const char *input) {
         .line = 1,
         .column = 1,
         .has_error = false,
+        .oom = false,
         .error_msg = nullptr
     };
     return l;
@@ -157,15 +158,20 @@ static void skip_whitespace_and_comments(lexer_t *l) {
     }
 }
 
+static token_t make_oom_token(lexer_t *l, size_t line, size_t col) {
+    l->has_error = true;
+    l->oom = true;
+    if (l->error_msg) {
+        free(l->error_msg);
+    }
+    l->error_msg = strdup("out of memory");
+    return token_create(TOKEN_ERROR, strdup("out of memory"), line, col);
+}
+
 static token_t make_operator(lexer_t *l, token_type_t type, const char *symbol, size_t line, size_t col) {
     char *val = strdup(symbol);
     if (!val) {
-        l->has_error = true;
-        if (l->error_msg) {
-            free(l->error_msg);
-        }
-        l->error_msg = strdup("memory allocation failed");
-        return token_create(TOKEN_ERROR, strdup("memory allocation failed"), line, col);
+        return make_oom_token(l, line, col);
     }
     return token_create(type, val, line, col);
 }
@@ -179,12 +185,7 @@ static token_t scan_word(lexer_t *l) {
     bool quote_seen = false;
 
     if (sb.oom) {
-        l->has_error = true;
-        if (l->error_msg) {
-            free(l->error_msg);
-        }
-        l->error_msg = strdup("memory allocation failed");
-        return token_create(TOKEN_ERROR, strdup("memory allocation failed"), start_line, start_col);
+        return make_oom_token(l, start_line, start_col);
     }
 
     while (!is_at_end(l)) {
@@ -209,12 +210,7 @@ static token_t scan_word(lexer_t *l) {
 
             if (sb.oom) {
                 sb_free(&sb);
-                l->has_error = true;
-                if (l->error_msg) {
-                    free(l->error_msg);
-                }
-                l->error_msg = strdup("memory allocation failed");
-                return token_create(TOKEN_ERROR, strdup("memory allocation failed"), start_line, start_col);
+                return make_oom_token(l, start_line, start_col);
             }
 
             if (!closed) {
@@ -224,7 +220,14 @@ static token_t scan_word(lexer_t *l) {
                     free(l->error_msg);
                 }
                 l->error_msg = strdup("unexpected EOF while looking for matching `'`");
-                return token_create(TOKEN_ERROR, strdup(l->error_msg), start_line, start_col);
+                if (!l->error_msg) {
+                    return make_oom_token(l, start_line, start_col);
+                }
+                char *tok_val = strdup(l->error_msg);
+                if (!tok_val) {
+                    return make_oom_token(l, start_line, start_col);
+                }
+                return token_create(TOKEN_ERROR, tok_val, start_line, start_col);
             }
         } else if (c == '"') {
             quote_seen = true;
@@ -263,12 +266,7 @@ static token_t scan_word(lexer_t *l) {
 
             if (sb.oom) {
                 sb_free(&sb);
-                l->has_error = true;
-                if (l->error_msg) {
-                    free(l->error_msg);
-                }
-                l->error_msg = strdup("memory allocation failed");
-                return token_create(TOKEN_ERROR, strdup("memory allocation failed"), start_line, start_col);
+                return make_oom_token(l, start_line, start_col);
             }
 
             if (!closed) {
@@ -278,7 +276,14 @@ static token_t scan_word(lexer_t *l) {
                     free(l->error_msg);
                 }
                 l->error_msg = strdup("unexpected EOF while looking for matching `\"`");
-                return token_create(TOKEN_ERROR, strdup(l->error_msg), start_line, start_col);
+                if (!l->error_msg) {
+                    return make_oom_token(l, start_line, start_col);
+                }
+                char *tok_val = strdup(l->error_msg);
+                if (!tok_val) {
+                    return make_oom_token(l, start_line, start_col);
+                }
+                return token_create(TOKEN_ERROR, tok_val, start_line, start_col);
             }
         } else if (c == '\\') {
             advance(l);
@@ -289,7 +294,14 @@ static token_t scan_word(lexer_t *l) {
                     free(l->error_msg);
                 }
                 l->error_msg = strdup("unexpected EOF after backslash");
-                return token_create(TOKEN_ERROR, strdup(l->error_msg), start_line, start_col);
+                if (!l->error_msg) {
+                    return make_oom_token(l, start_line, start_col);
+                }
+                char *tok_val = strdup(l->error_msg);
+                if (!tok_val) {
+                    return make_oom_token(l, start_line, start_col);
+                }
+                return token_create(TOKEN_ERROR, tok_val, start_line, start_col);
             }
             char escaped = advance(l);
             if (escaped == '\n') {
@@ -304,12 +316,7 @@ static token_t scan_word(lexer_t *l) {
 
         if (sb.oom) {
             sb_free(&sb);
-            l->has_error = true;
-            if (l->error_msg) {
-                free(l->error_msg);
-            }
-            l->error_msg = strdup("memory allocation failed");
-            return token_create(TOKEN_ERROR, strdup("memory allocation failed"), start_line, start_col);
+            return make_oom_token(l, start_line, start_col);
         }
     }
 
@@ -320,12 +327,7 @@ static token_t scan_word(lexer_t *l) {
 
     char *word = sb_detach(&sb);
     if (!word) {
-        l->has_error = true;
-        if (l->error_msg) {
-            free(l->error_msg);
-        }
-        l->error_msg = strdup("memory allocation failed");
-        return token_create(TOKEN_ERROR, strdup("memory allocation failed"), start_line, start_col);
+        return make_oom_token(l, start_line, start_col);
     }
     return token_create(TOKEN_WORD, word, start_line, start_col);
 }
@@ -400,7 +402,8 @@ token_array_t token_array_init(void) {
     token_array_t arr = {
         .items = nullptr,
         .count = 0,
-        .capacity = 0
+        .capacity = 0,
+        .oom = false
     };
     return arr;
 }
@@ -408,12 +411,14 @@ token_array_t token_array_init(void) {
 bool token_array_push(token_array_t *arr, token_t tok) {
     if (arr->count + 1 > arr->capacity) {
         if (arr->capacity > SIZE_MAX / (2 * sizeof(token_t))) {
+            arr->oom = true;
             token_free(&tok);
             return false;
         }
         size_t new_cap = arr->capacity == 0 ? 16 : arr->capacity * 2;
         token_t *new_items = realloc(arr->items, new_cap * sizeof(token_t));
         if (!new_items) {
+            arr->oom = true;
             token_free(&tok);
             return false;
         }
@@ -437,6 +442,7 @@ void token_array_free(token_array_t *arr) {
     }
     arr->count = 0;
     arr->capacity = 0;
+    arr->oom = false;
 }
 
 token_array_t lexer_tokenize_all(const char *input, bool *out_has_error) {
@@ -446,6 +452,9 @@ token_array_t lexer_tokenize_all(const char *input, bool *out_has_error) {
     while (true) {
         token_t tok = lexer_next_token(&lexer);
         token_type_t type = tok.type;
+        if (lexer.oom) {
+            arr.oom = true;
+        }
 
         if (!token_array_push(&arr, tok)) {
             if (out_has_error) {
