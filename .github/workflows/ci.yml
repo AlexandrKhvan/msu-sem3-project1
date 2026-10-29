@@ -28,12 +28,14 @@ jobs:
       - name: Run Tests (GCC)
         run: |
           make test CC=gcc
+          make integration-test oom-test CC=gcc
 
       - name: Build & Test with Clang
         run: |
           make clean
           make CC=clang
           make test CC=clang
+          make integration-test CC=clang
 
       - name: Build & Run with AddressSanitizer (ASan / UBSan)
         run: |

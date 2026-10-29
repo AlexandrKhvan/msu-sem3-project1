@@ -1,3 +1,4 @@
+/* Token ownership and reverse lookup of operator spellings. */
 #include "token.h"
 #include "common.h"
 #include <stdio.h>
@@ -7,7 +8,7 @@
 token_t token_create(token_type_t type, char *value, size_t line, size_t column) {
     token_t tok = {
         .type = type,
-        .value = value,
+        .text = value,
         .line = line,
         .column = column
     };
@@ -18,9 +19,9 @@ void token_free(token_t *tok) {
     if (!tok) {
         return;
     }
-    if (tok->value) {
-        free(tok->value);
-        tok->value = nullptr;
+    if (tok->text) {
+        free(tok->text);
+        tok->text = nullptr;
     }
 }
 
@@ -64,8 +65,28 @@ void token_print(const token_t *tok) {
         return;
     }
     printf("%s", token_type_to_string(tok->type));
-    if (tok->value) {
-        printf("('%s')", tok->value);
+    if (tok->type != TOKEN_EOF) {
+        printf("('%s')", token_text(tok));
     }
     printf("\n");
+}
+
+const char *token_text(const token_t *tok) {
+    if (tok->text) return tok->text;
+    switch (tok->type) {
+        case TOKEN_PIPE: return "|";
+        case TOKEN_AMPERSAND: return "&";
+        case TOKEN_SEMICOLON: return ";";
+        case TOKEN_AND_IF: return "&&";
+        case TOKEN_OR_IF: return "||";
+        case TOKEN_LPAREN: return "(";
+        case TOKEN_RPAREN: return ")";
+        case TOKEN_LESS: return "<";
+        case TOKEN_GREATER: return ">";
+        case TOKEN_DGREATER: return ">>";
+        case TOKEN_NEWLINE: return "\n";
+        case TOKEN_WORD: return "";
+        case TOKEN_ERROR: return "out of memory";
+        default: return token_type_to_string(tok->type);
+    }
 }

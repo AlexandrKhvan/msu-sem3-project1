@@ -12,7 +12,7 @@ typedef struct {
     size_t line;
     size_t column;
     bool has_error;
-    bool oom;
+    bool incomplete;
     char *error_msg;
 } lexer_t;
 
@@ -20,14 +20,14 @@ typedef struct {
     token_t *items;
     size_t count;
     size_t capacity;
-    bool oom;
+    bool incomplete;
 } token_array_t;
 
 lexer_t lexer_init(const char *input);
 void lexer_destroy(lexer_t *lexer);
 token_t lexer_next_token(lexer_t *lexer);
 token_array_t token_array_init(void);
-bool token_array_push(token_array_t *arr, token_t tok);
+void token_array_push(token_array_t *arr, token_t tok);
 void token_array_free(token_array_t *arr);
 token_array_t lexer_tokenize_all(const char *input, bool *out_has_error);
 

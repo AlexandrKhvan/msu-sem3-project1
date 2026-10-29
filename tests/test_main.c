@@ -35,6 +35,13 @@ void test_parser_nested_subshell_in_pipeline(void);
 void test_parser_empty_and_whitespace(void);
 void test_parser_syntax_errors(void);
 
+void test_vector_growth_and_overflow(void);
+void test_string_growth(void);
+void test_operator_storage_and_continuation(void);
+void test_background_whole_and_or(void);
+void test_parser_stream_and_incomplete(void);
+void test_input_reader(void);
+
 int main(void) {
     TEST_SUITE_START("Lexer Tests");
 
@@ -74,5 +81,13 @@ int main(void) {
 
     TEST_SUITE_END();
 
+    TEST_SUITE_START("Refactor Tests");
+    RUN_TEST(test_vector_growth_and_overflow);
+    RUN_TEST(test_string_growth);
+    RUN_TEST(test_operator_storage_and_continuation);
+    RUN_TEST(test_background_whole_and_or);
+    RUN_TEST(test_parser_stream_and_incomplete);
+    RUN_TEST(test_input_reader);
+    TEST_SUITE_END();
     return g_tests_failed == 0 ? 0 : 1;
 }

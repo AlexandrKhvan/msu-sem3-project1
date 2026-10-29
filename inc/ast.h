@@ -50,6 +50,10 @@ struct ast_node {
         } binary;
 
         struct {
+            ast_node_t *child;
+        } background;
+
+        struct {
             ast_node_t *body;
             redirection_t *redirs;
             size_t redir_count;
@@ -60,6 +64,7 @@ struct ast_node {
 ast_node_t *ast_node_create_command(char **argv, size_t argc, redirection_t *redirs, size_t redir_count);
 ast_node_t *ast_node_create_pipeline(ast_node_t **commands, size_t count);
 ast_node_t *ast_node_create_binary(ast_node_type_t type, ast_node_t *left, ast_node_t *right);
+ast_node_t *ast_node_create_background(ast_node_t *child);
 ast_node_t *ast_node_create_subshell(ast_node_t *body, redirection_t *redirs, size_t redir_count);
 
 redirection_t redirection_create(redir_type_t type, char *filename);

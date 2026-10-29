@@ -15,6 +15,8 @@ static ast_node_t *parse_str(const char *input, parser_t *out_parser) {
         node = nullptr;
     }
     token_array_free(&tokens);
+    out_parser->tokens = nullptr;
+    out_parser->count = 0;
     return node;
 }
 
@@ -159,8 +161,7 @@ void test_parser_list_sequence_and_background(void) {
     ast_node_t *bg = left->as.binary.right;
     ASSERT(bg != nullptr);
     ASSERT_EQ(bg->type, NODE_BACKGROUND);
-    ASSERT_STR_EQ(bg->as.binary.left->as.command.argv[0], "cmd2");
-    ASSERT(bg->as.binary.right == nullptr);
+    ASSERT_STR_EQ(bg->as.background.child->as.command.argv[0], "cmd2");
 
     ast_node_t *right = node->as.binary.right;
     ASSERT(right != nullptr);
@@ -181,8 +182,7 @@ void test_parser_list_sequence_and_background(void) {
     ASSERT(l2 != nullptr);
     ASSERT_EQ(l2->type, NODE_SEQUENCE);
     ASSERT_EQ(l2->as.binary.left->type, NODE_BACKGROUND);
-    ASSERT_STR_EQ(l2->as.binary.left->as.binary.left->as.command.argv[0], "a");
-    ASSERT(l2->as.binary.left->as.binary.right == nullptr);
+    ASSERT_STR_EQ(l2->as.binary.left->as.background.child->as.command.argv[0], "a");
     ASSERT_EQ(l2->as.binary.right->type, NODE_COMMAND);
     ASSERT_STR_EQ(l2->as.binary.right->as.command.argv[0], "b");
 
@@ -203,11 +203,9 @@ void test_parser_list_sequence_and_background(void) {
     ASSERT(l3 != nullptr);
     ASSERT_EQ(l3->type, NODE_SEQUENCE);
     ASSERT_EQ(l3->as.binary.left->type, NODE_BACKGROUND);
-    ASSERT_STR_EQ(l3->as.binary.left->as.binary.left->as.command.argv[0], "a");
-    ASSERT(l3->as.binary.left->as.binary.right == nullptr);
+    ASSERT_STR_EQ(l3->as.binary.left->as.background.child->as.command.argv[0], "a");
     ASSERT_EQ(l3->as.binary.right->type, NODE_BACKGROUND);
-    ASSERT_STR_EQ(l3->as.binary.right->as.binary.left->as.command.argv[0], "b");
-    ASSERT(l3->as.binary.right->as.binary.right == nullptr);
+    ASSERT_STR_EQ(l3->as.binary.right->as.background.child->as.command.argv[0], "b");
 
     ASSERT_EQ(n3->as.binary.right->type, NODE_COMMAND);
     ASSERT_STR_EQ(n3->as.binary.right->as.command.argv[0], "c");
@@ -233,8 +231,7 @@ void test_parser_trailing_separators(void) {
     ASSERT(!p2.has_error);
     ASSERT(n2 != nullptr);
     ASSERT_EQ(n2->type, NODE_BACKGROUND);
-    ASSERT_STR_EQ(n2->as.binary.left->as.command.argv[0], "cmd");
-    ASSERT(n2->as.binary.right == nullptr);
+    ASSERT_STR_EQ(n2->as.background.child->as.command.argv[0], "cmd");
     ast_node_free(n2);
     parser_destroy(&p2);
 }

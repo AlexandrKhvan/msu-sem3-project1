@@ -11,7 +11,7 @@ typedef struct {
     size_t count;
     size_t pos;
     bool has_error;
-    bool oom;
+    bool incomplete;
     char *error_msg;
     size_t error_line;
     size_t error_col;

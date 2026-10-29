@@ -17,7 +17,7 @@ TEST_SRC = $(wildcard tests/*.c) $(filter-out src/main.c, $(SRC))
 TEST_OBJ = $(patsubst tests/%.c, $(OBJ_DIR)/tests/%.o, $(filter tests/%, $(TEST_SRC))) \
            $(patsubst src/%.c, $(OBJ_DIR)/src/%.o, $(filter src/%, $(TEST_SRC)))
 
-.PHONY: all debug clean test debug-test
+.PHONY: all debug clean test debug-test integration-test oom-test
 
 all: $(TARGET)
 
@@ -39,6 +39,16 @@ debug:
 
 test: $(TEST_TARGET)
 	@./$(TEST_TARGET)
+
+integration-test: $(TARGET)
+	python3 tests/test_cli.py ./$(TARGET)
+
+$(BUILD_DIR)/oom_probe: tests/helpers/oom_probe.c $(filter-out $(OBJ_DIR)/src/main.o, $(OBJ))
+	@mkdir -p $(BUILD_DIR)
+	$(CC) $(CFLAGS) $^ -Wl,--wrap=malloc,--wrap=realloc -o $@
+
+oom-test: $(BUILD_DIR)/oom_probe
+	./$(BUILD_DIR)/oom_probe
 
 debug-test:
 	$(MAKE) clean
