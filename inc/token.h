@@ -23,8 +23,8 @@ typedef enum {
 
 typedef struct {
     token_type_t type;
-    char *text; /* Owned WORD / ERROR payload; NULL for operators and EOF. */
-    bool incomplete; /* ERROR caused by unfinished input. */
+    char *text;
+    bool incomplete;
     size_t line;
     size_t column;
 } token_t;

@@ -1,4 +1,3 @@
-/* Constructors take ownership; allocation failure terminates the process; destruction is recursive. */
 #include "ast.h"
 #include "util.h"
 #include <stdlib.h>

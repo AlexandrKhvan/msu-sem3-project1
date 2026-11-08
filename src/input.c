@@ -1,4 +1,3 @@
-/* Reading is separate from lexing; retry interrupted POSIX reads. */
 #include "input.h"
 #include <errno.h>
 #include <string.h>
@@ -36,7 +35,6 @@ int input_read_all(int fd, vector_t *buffer) {
 }
 
 static int append(vector_t *buffer, const char *data, size_t length) {
-    /* Source text is a C string: never silently ignore bytes after NUL. */
     if (memchr(data, '\0', length)) { errno = EINVAL; return -1; }
     string_append(buffer, data, length);
     return 1;

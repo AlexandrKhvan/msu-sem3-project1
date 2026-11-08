@@ -1,4 +1,3 @@
-/* CLI and input loop for the lexer/parser stage. Executor is not implemented. */
 #include "common.h"
 #include "input.h"
 #include "lexer.h"
@@ -22,7 +21,6 @@ int main(int argc, char **argv) {
     if (options.command) return process(options.command, options.mode, false);
     if (options.mode == MODE_CHECK) return read_loop(isatty(STDIN_FILENO), options.mode);
 
-    /* Dump modes consume the whole stream and exit as specified. */
     vector_t source = vector_init(sizeof(char));
     int status;
     if (input_read_all(STDIN_FILENO, &source) < 0) {

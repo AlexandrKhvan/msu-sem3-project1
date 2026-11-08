@@ -1,4 +1,3 @@
-/* Token ownership and reverse lookup of operator spellings. */
 #include "token.h"
 #include "common.h"
 #include <stdio.h>

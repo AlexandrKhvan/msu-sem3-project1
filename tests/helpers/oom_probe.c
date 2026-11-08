@@ -1,4 +1,3 @@
-/* Each injected failure must terminate its child with status 1. */
 #include "lexer.h"
 #include "parser.h"
 #include "util.h"
@@ -45,7 +44,6 @@ int main(void) {
                 ast_node_free(root);
                 parser_destroy(&parser);
                 token_array_free(&tokens);
-                /* Reaching this point means no allocation failed. */
                 assert(allocation < fail_at);
                 _Exit(0);
             }

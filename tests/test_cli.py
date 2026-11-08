@@ -34,7 +34,6 @@ for args, data, status, stdout, stderr in cases:
     if status == 2:
         assert not p.stdout, (args, p.stdout)
 
-# Large containers and deeply nested syntax exercise ownership during cleanup.
 for source in ["echo " + "x " * 1000, " | ".join(["a"] * 500),
                " ; ".join(["a"] * 500), "(" * 100 + "a" + ")" * 100,
                "echo " + ">out " * 100]:

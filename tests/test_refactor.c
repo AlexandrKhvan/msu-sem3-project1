@@ -1,4 +1,3 @@
-/* Regression tests for the shared containers and frontend contracts. */
 #include "test_framework.h"
 #include "util.h"
 #include "lexer.h"

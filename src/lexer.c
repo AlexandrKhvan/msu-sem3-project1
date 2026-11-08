@@ -1,4 +1,3 @@
-/* Lexical analysis only: no input/output or command execution. */
 #include "lexer.h"
 #include "util.h"
 #include <stdlib.h>
@@ -31,8 +30,7 @@ token_array_t lexer_tokenize_all(const char *input, bool *out_has_error) {
 }
 
 lexer_t lexer_init(const char *input) {
-    return (lexer_t){ .src = input ? input : "", .len = input ? strlen(input) : 0,
-                      .line = 1, .column = 1 };
+    return (lexer_t){ .src = input ? input : "", .len = input ? strlen(input) : 0, .line = 1, .column = 1 };
 }
 
 void lexer_destroy(lexer_t *l) {
@@ -58,7 +56,6 @@ token_t lexer_next_token(lexer_t *l) {
     }
     advance(l);
     if (c == '>' || c == '|' || c == '&') {
-        /* Continuations do not split a compound operator. */
         while (continuation(l)) {}
         if (peek(l) == c) {
             advance(l);
@@ -128,7 +125,6 @@ static token_t error_token(lexer_t *l, size_t line, size_t col, const char *mess
     return token;
 }
 
-/* false means an unfinished quote. */
 static bool quoted(lexer_t *l, vector_t *word, char quote) {
     advance(l);
     while (!at_end(l)) {

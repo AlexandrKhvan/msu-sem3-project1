@@ -1,4 +1,3 @@
-/* Recursive descent; temporary vectors own elements until AST creation. */
 #include "parser.h"
 #include "util.h"
 #include <stdarg.h>
@@ -62,8 +61,7 @@ void parser_destroy(parser_t *p) {
 }
 
 static token_t peek(const parser_t *p) {
-    return p->tokens && p->pos < p->count ? p->tokens[p->pos]
-        : (token_t){ .type = TOKEN_EOF };
+    return p->tokens && p->pos < p->count ? p->tokens[p->pos] : (token_t){ .type = TOKEN_EOF };
 }
 
 static token_t advance(parser_t *p) {

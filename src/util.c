@@ -1,4 +1,3 @@
-/* Checked geometric growth shared by lexer, parser and input reader. */
 #include "util.h"
 #include "common.h"
 #include <assert.h>
