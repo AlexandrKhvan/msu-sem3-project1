@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import resource
 import shlex
 import subprocess
 import sys
@@ -138,14 +139,88 @@ with tempfile.TemporaryDirectory(prefix="mysh-stage1-") as directory:
     check(executable(root / "bad-interpreter", "#!/missing/mysh-interpreter\n"), 126, error="mysh:")
     check("invalid", 126, error="mysh:", env=dict(os.environ, PATH=str(root)))
 
-    for source in ["echo side > out", "echo side >> out", "echo side < missing",
-                   "echo side | cat", "echo side ; echo other", "echo side && echo other",
-                   "echo side || echo other", "echo side &", "(echo side)",
-                   "cd / ; echo side", "exit > out"]:
-        check(source, 1, error="simple commands only", cwd=root)
+    for source in ["echo side >out ; echo later &", "(echo side >out ; echo later &) | cat",
+                   "false && (echo side &)"]:
+        check(source, 1, error="background execution", cwd=root)
     assert not (root / "out").exists()
     check("echo side ; export A=1", 2, error="syntax error", cwd=root)
     check("echo side ; echo $HOME", 2, error="syntax error", cwd=root)
+    check("echo side >out ; echo |", 2, error="syntax error", cwd=root)
+    assert not (root / "out").exists()
+
+    check("echo one >out ; echo two >>out ; cat <out", output="one\ntwo\n", cwd=root)
+    check("/bin/echo three >out ; /bin/cat <out", output="three\n", cwd=root)
+    check("echo four >out >other ; cat other", output="four\n", cwd=root)
+    assert (root / "out").read_text() == ""
+    check("echo side >out <missing ; echo restored", output="restored\n", error="missing:", cwd=root)
+    assert (root / "out").read_text() == ""
+    check("echo kept >out", cwd=root)
+    check("echo side <missing >out || cat out", output="kept\n", error="missing:", cwd=root)
+    check("cd / <missing ; pwd", output=str(root) + "\n", error="missing:", cwd=root)
+    check("exit 9 >missing-dir/out || echo restored", output="restored\n", error="missing-dir/out:", cwd=root)
+    check("/bin/echo side >missing-dir/out", 1, error="missing-dir/out:", cwd=root)
+    check("(echo side) >missing-dir/out", 1, error="missing-dir/out:", cwd=root)
+    check("false ; exit >out ; echo unreachable", 1, cwd=root)
+    check("echo inherited-umask >mode", cwd=root, umask=0o027)
+    assert (root / "mode").stat().st_mode & 0o777 == 0o640
+    check("pwd >out ; echo after", output="after\n", cwd=root)
+    assert (root / "out").read_text() == str(root) + "\n"
+    check("echo closed-stdout >out", cwd=root, preexec_fn=lambda: os.close(1))
+    assert (root / "out").read_text() == "closed-stdout\n"
+    check("echo closed-stdout >out ; echo restore-check", 1, error="echo:", cwd=root,
+          preexec_fn=lambda: os.close(1))
+
+    check("echo first ; echo second", output="first\nsecond\n")
+    check("false && echo skip", 1)
+    check("true || echo skip")
+    check("false || echo fallback", output="fallback\n")
+    check("true && echo yes", output="yes\n")
+    check("true || false && echo left-associative", output="left-associative\n")
+    check("false && echo skip ; true")
+    check("echo a\nfalse\nexit\necho skip", 1, output="a\n")
+    check("exit 7 || echo skip ; echo skip", 7)
+    check("exit 1 2 || echo survived", output="survived\n", error="too many arguments")
+    check("false ; exit ; echo skip", 1)
+    check("missing_mysh_command_1639 || echo fallback", output="fallback\n",
+          error="missing_mysh_command_1639:")
+
+    check("echo piped | cat | wc -c", output="6\n")
+    check("echo -n '' | cat")
+    check("false | true")
+    check("true | false", 1)
+    check("true | missing_mysh_command_1639", 127, error="missing_mysh_command_1639:")
+    check("missing_mysh_command_1639 | true", error="missing_mysh_command_1639:")
+    check("true | " + python_command("import os,signal; os.kill(os.getpid(), signal.SIGTERM)"), 143)
+    check("yes | head -n 1", output="y\n")
+    writer = python_command("import sys; sys.stdout.write('x' * 1000000)")
+    check(writer + " | cat | wc -c", output="1000000\n")
+    check("echo through | " + " | ".join(["cat"] * 24), output="through\n",
+          preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (16, 16)))
+    check("echo side > launch-failed | cat | cat", 1, error="pipe:", cwd=root,
+          preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (7, 7)))
+    assert not (root / "launch-failed").exists()
+    check("echo file >out | cat ; cat out", output="file\n", cwd=root)
+    check("echo pipe | cat <out", output="file\n", cwd=root)
+    check("true | cat <missing", 1, error="missing:", cwd=root)
+    check("cat <missing | true", error="missing:", cwd=root)
+    check("cd / | cat ; pwd", output=str(root) + "\n", cwd=root)
+    check("exit 17 | cat ; echo after", output="after\n")
+    check("true | exit 17", 17)
+    check("false ; true | exit", 1)
+
+    check(f"(cd {shlex.quote(str(target))} ; pwd) ; pwd",
+          output=f"{target}\n{root}\n", cwd=root)
+    check("(false ; exit) || echo isolated", output="isolated\n")
+    check("(exit 4 ; echo skip) ; echo outside", output="outside\n")
+    check("(true ; (false))", 1)
+    check("(echo one ; echo two) >out ; cat out", output="one\ntwo\n", cwd=root)
+    check("(cat ; echo tail) <out | cat", output="one\ntwo\ntail\n", cwd=root)
+    check("echo hello | (cat ; echo tail) | wc -l", output="2\n")
+    check("(echo to-file) >out | cat ; cat out", output="to-file\n", cwd=root)
+
+    source = "echo again >out\n" * 40 + "echo final\n"
+    check(source, output="final\n", script=True, cwd=root,
+          preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (16, 16)))
 
     reader = python_command(
         "import os; b=b''\nwhile not b.endswith(b'\\n'):\n"
@@ -175,7 +250,10 @@ for command in ["echo hello", "pwd", "help"]:
     checks += 1
 
 for source in ["echo hello", 'echo a "" b', "echo -n hello", r"echo 'a\nb'",
-               "/bin/true", "/bin/false", "exit 258", "exit -1", "exit abc"]:
+               "/bin/true", "/bin/false", "exit 258", "exit -1", "exit abc",
+               "echo a ; echo b", "false && echo skip", "false || echo fallback",
+               "true || false && echo yes", "false ; exit", "echo hello | cat | wc -c",
+               "(exit 4 ; echo skip) ; echo outside", "(echo a ; echo b) | wc -l"]:
     actual = subprocess.run([binary, "-c", source], capture_output=True, timeout=10)
     reference = subprocess.run(["bash", "--noprofile", "--norc", "-c", source],
                                capture_output=True, timeout=10)

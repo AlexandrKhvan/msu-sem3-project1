@@ -36,10 +36,10 @@ int main(int argc, char **argv) {
 
 static void usage(const char *name) {
     fprintf(stderr, "Usage: %s [-c command] [--dump-tokens | --dump-ast]\n", name);
-    fprintf(stderr, "Executes simple external commands and builtins: cd, pwd, echo, help, exit.\n");
+    fprintf(stderr, "Supports external commands, builtins, redirections, pipelines, lists and subshells.\n");
     fprintf(stderr, "Without -c, reads commands from stdin; shows a prompt on a terminal.\n");
     fprintf(stderr, "--dump-tokens and --dump-ast show parsing results without executing commands.\n");
-    fprintf(stderr, "Redirections, pipelines, lists, subshells and jobs are not implemented yet.\n");
+    fprintf(stderr, "Background execution and job control are not implemented yet.\n");
 }
 
 static bool parse_options(int argc, char **argv, options_t *options) {

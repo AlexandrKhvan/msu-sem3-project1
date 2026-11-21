@@ -110,7 +110,7 @@ static int builtin_help(shell_state_t *shell, char *const argv[]) {
         return SHELL_EXIT_FAILURE;
     }
     return write_text("help",
-        "Executes simple external commands (using PATH or an explicit path).\n"
+        "Executes external commands (using PATH or an explicit path).\n"
         "Builtins:\n"
         "cd [directory]       change directory (default: HOME)\n"
         "pwd                  print current directory\n"
@@ -118,8 +118,8 @@ static int builtin_help(shell_state_t *shell, char *const argv[]) {
         "help                 show this help\n"
         "exit [status]        exit (default: last status)\n"
         "jobs, fg, bg, kill, wait: not implemented yet\n"
-        "Enter commands on separate lines.\n"
-        "Redirections, pipelines, lists, subshells and background execution are not implemented yet.\n")
+        "Supported: <, >, >>, pipelines (|), lists (;, &&, ||) and subshells (...).\n"
+        "Background execution (&) is not implemented yet.\n")
         ? SHELL_EXIT_SUCCESS : SHELL_EXIT_FAILURE;
 }
 
