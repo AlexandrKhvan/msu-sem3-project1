@@ -3,7 +3,6 @@
 int g_tests_run = 0;
 int g_tests_failed = 0;
 
-// Lexer
 void test_lexer_empty_and_whitespace(void);
 void test_lexer_operators_and_maximal_munch(void);
 void test_lexer_simple_words(void);
@@ -22,7 +21,6 @@ void test_lexer_step_by_step_api(void);
 void test_lexer_comments_after_operators(void);
 void test_lexer_double_quote_special_escapes(void);
 
-// Parser
 void test_parser_simple_command(void);
 void test_parser_redirections_various_positions(void);
 void test_parser_pipeline(void);
@@ -41,6 +39,13 @@ void test_operator_storage_and_continuation(void);
 void test_background_whole_and_or(void);
 void test_parser_stream_and_incomplete(void);
 void test_input_reader(void);
+void test_stage0_unsupported_lexical_syntax(void);
+void test_stage0_literal_words(void);
+void test_stage0_contextual_syntax(void);
+void test_stage0_word_metadata(void);
+void test_stage0_shell_status(void);
+void test_executor_child_status(void);
+void test_executor_interrupted_wait(void);
 
 int main(void) {
     TEST_SUITE_START("Lexer Tests");
@@ -88,6 +93,17 @@ int main(void) {
     RUN_TEST(test_background_whole_and_or);
     RUN_TEST(test_parser_stream_and_incomplete);
     RUN_TEST(test_input_reader);
+    TEST_SUITE_END();
+    TEST_SUITE_START("Executor preparation");
+    RUN_TEST(test_stage0_unsupported_lexical_syntax);
+    RUN_TEST(test_stage0_literal_words);
+    RUN_TEST(test_stage0_contextual_syntax);
+    RUN_TEST(test_stage0_word_metadata);
+    RUN_TEST(test_stage0_shell_status);
+    TEST_SUITE_END();
+    TEST_SUITE_START("Executor Tests");
+    RUN_TEST(test_executor_child_status);
+    RUN_TEST(test_executor_interrupted_wait);
     TEST_SUITE_END();
     return g_tests_failed == 0 ? 0 : 1;
 }

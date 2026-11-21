@@ -31,4 +31,4 @@ void token_array_push(token_array_t *arr, token_t tok);
 void token_array_free(token_array_t *arr);
 token_array_t lexer_tokenize_all(const char *input, bool *out_has_error);
 
-#endif // LEXER_H
+#endif

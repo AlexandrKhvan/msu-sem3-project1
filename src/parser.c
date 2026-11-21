@@ -15,6 +15,7 @@ static bool append_redirection(parser_t *p, vector_t *redirs);
 static void append_word(parser_t *p, vector_t *argv);
 static void free_redirection(void *element);
 static void free_node(void *element);
+static bool unsupported_command(parser_t *p, token_t word);
 static ast_node_t *parse_list(parser_t *p);
 static ast_node_t *parse_and_or(parser_t *p);
 static ast_node_t *parse_pipeline(parser_t *p);
@@ -103,7 +104,12 @@ static bool append_redirection(parser_t *p, vector_t *redirs) {
     token_t op = advance(p);
     if (!match(p, TOKEN_WORD)) { expected(p, "redirection filename"); return false; }
     token_t file = advance(p);
-    char *filename = xstrdup(token_text(&file));
+    const char *path = token_text(&file);
+    if (!strncmp(path, "/dev/tcp/", 9) || !strncmp(path, "/dev/udp/", 9)) {
+        set_error(p, file, "syntax error: network redirections are not supported");
+        return false;
+    }
+    char *filename = xstrdup(path);
     redir_type_t type = op.type == TOKEN_LESS ? REDIR_INPUT
         : op.type == TOKEN_GREATER ? REDIR_OUTPUT : REDIR_APPEND;
     redirection_t redir = redirection_create(type, filename);
@@ -113,8 +119,42 @@ static bool append_redirection(parser_t *p, vector_t *redirs) {
 
 static void append_word(parser_t *p, vector_t *argv) {
     token_t token = advance(p);
+    if (!argv->count && unsupported_command(p, token)) return;
     char *word = xstrdup(token_text(&token));
     vector_push(argv, &word);
+}
+
+static bool unsupported_command(parser_t *p, token_t word) {
+    static const char *const reserved[] = {
+        "if", "then", "elif", "else", "fi", "while", "until", "do", "done",
+        "for", "in", "case", "esac", "select", "function", "{", "}", "!", "[[", "]]", "time", "coproc"
+    };
+    static const char *const directives[] = {
+        "export", "set", "unset", "alias", "unalias", "trap", "source", ".",
+        "eval", "exec", "declare", "typeset", "local", "readonly", "read",
+        "shift", "return", "break", "continue", "enable", "shopt", "builtin",
+        "command", "getopts", "hash", "history", "fc", "let", "mapfile", "readarray",
+        "pushd", "popd", "dirs", "ulimit", "umask", "bind", "logout", "disown",
+        "suspend", "compgen", "complete", "compopt", "caller", "times"
+    };
+    const char *text = token_text(&word);
+    if (word.assignment) {
+        set_error(p, word, "syntax error: assignments are not supported");
+        return true;
+    }
+    for (size_t i = 0; !word.quoted && i < sizeof(reserved) / sizeof(*reserved); ++i) {
+        if (!strcmp(text, reserved[i])) {
+            set_error(p, word, "syntax error: unsupported shell construct '%s'", text);
+            return true;
+        }
+    }
+    for (size_t i = 0; i < sizeof(directives) / sizeof(*directives); ++i) {
+        if (!strcmp(text, directives[i])) {
+            set_error(p, word, "syntax error: unsupported shell builtin '%s'", text);
+            return true;
+        }
+    }
+    return false;
 }
 
 static ast_node_t *parse_list(parser_t *p) {

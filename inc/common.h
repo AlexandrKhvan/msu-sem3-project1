@@ -13,7 +13,6 @@
 
 #define SHELL_NAME "mysh"
 
-// standard shell exit codes
 #define SHELL_EXIT_SUCCESS       0
 #define SHELL_EXIT_FAILURE       1
 #define SHELL_EXIT_SYNTAX_ERROR  2
@@ -23,7 +22,6 @@
 
 #include <stdarg.h>
 
-// Formatted error printing
 static inline void shell_error(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
@@ -42,4 +40,4 @@ static inline void shell_cmd_error(const char *cmd, const char *fmt, ...) {
     va_end(args);
 }
 
-#endif // COMMON_H
+#endif

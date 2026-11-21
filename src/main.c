@@ -1,39 +1,45 @@
 #include "common.h"
+#include "executor.h"
 #include "input.h"
 #include "lexer.h"
 #include "parser.h"
+#include "shell.h"
 #include <unistd.h>
 
-typedef enum { MODE_CHECK, MODE_TOKENS, MODE_AST } output_mode_t;
+typedef enum { MODE_EXEC, MODE_TOKENS, MODE_AST } output_mode_t;
 typedef struct { output_mode_t mode; const char *command; bool help; } options_t;
-enum { NEED_MORE = -1 };
-
 static bool parse_options(int argc, char **argv, options_t *options);
 static void usage(const char *name);
-static int process(const char *source, output_mode_t mode, bool allow_more);
-static int read_loop(bool interactive, output_mode_t mode);
+static process_result_t process(shell_state_t *shell, const char *source, output_mode_t mode, bool allow_more);
+static int read_loop(shell_state_t *shell, output_mode_t mode);
 static int lexer_error(const token_array_t *tokens);
 
 int main(int argc, char **argv) {
     options_t options = {0};
     if (!parse_options(argc, argv, &options)) return SHELL_EXIT_FAILURE;
     if (options.help) { usage(argv[0]); return SHELL_EXIT_SUCCESS; }
-    if (options.command) return process(options.command, options.mode, false);
-    if (options.mode == MODE_CHECK) return read_loop(isatty(STDIN_FILENO), options.mode);
+    shell_state_t shell = shell_init(!options.command && isatty(STDIN_FILENO));
+    if (options.command) {
+        shell_record_result(&shell, process(&shell, options.command, options.mode, false));
+        return shell.last_status;
+    }
+    if (options.mode == MODE_EXEC) return read_loop(&shell, options.mode);
 
     vector_t source = vector_init(sizeof(char));
-    int status;
     if (input_read_all(STDIN_FILENO, &source) < 0) {
         shell_error("reading stdin: %s", strerror(errno));
-        status = SHELL_EXIT_FAILURE;
-    } else status = process(source.data ? source.data : "", options.mode, false);
+        shell_record_result(&shell, (process_result_t){ RESULT_INPUT_ERROR, SHELL_EXIT_FAILURE });
+    } else shell_record_result(&shell, process(&shell, source.data ? source.data : "", options.mode, false));
     vector_destroy(&source, nullptr);
-    return status;
+    return shell.last_status;
 }
 
 static void usage(const char *name) {
     fprintf(stderr, "Usage: %s [-c command] [--dump-tokens | --dump-ast]\n", name);
-    fprintf(stderr, "Lexer/parser stage: command execution is not implemented.\n");
+    fprintf(stderr, "Executes simple external commands and builtins: cd, pwd, echo, help, exit.\n");
+    fprintf(stderr, "Without -c, reads commands from stdin; shows a prompt on a terminal.\n");
+    fprintf(stderr, "--dump-tokens and --dump-ast show parsing results without executing commands.\n");
+    fprintf(stderr, "Redirections, pipelines, lists, subshells and jobs are not implemented yet.\n");
 }
 
 static bool parse_options(int argc, char **argv, options_t *options) {
@@ -50,7 +56,7 @@ static bool parse_options(int argc, char **argv, options_t *options) {
             options->command = argv[++i];
         } else if (!strcmp(argv[i], "--dump-tokens") || !strcmp(argv[i], "--dump-ast")) {
             output_mode_t mode = !strcmp(argv[i], "--dump-tokens") ? MODE_TOKENS : MODE_AST;
-            if (options->mode != MODE_CHECK && options->mode != mode) {
+            if (options->mode != MODE_EXEC && options->mode != mode) {
                 shell_error("cannot specify both --dump-tokens and --dump-ast");
                 return false;
             }
@@ -74,64 +80,61 @@ static int lexer_error(const token_array_t *tokens) {
     return SHELL_EXIT_SYNTAX_ERROR;
 }
 
-static int process(const char *source, output_mode_t mode, bool allow_more) {
+static process_result_t process(shell_state_t *shell, const char *source, output_mode_t mode, bool allow_more) {
     bool lex_error = false;
     token_array_t tokens = lexer_tokenize_all(source, &lex_error);
     parser_t parser = parser_init(tokens.items, tokens.count);
     ast_node_t *root = nullptr;
-    int status = SHELL_EXIT_SUCCESS;
+    process_result_t result = { RESULT_EMPTY, SHELL_EXIT_SUCCESS };
     if (mode == MODE_TOKENS) {
         for (size_t i = 0; i < tokens.count; ++i) token_print(&tokens.items[i]);
     }
-    if (allow_more && tokens.incomplete) status = NEED_MORE;
-    else if (lex_error) status = lexer_error(&tokens);
+    if (allow_more && tokens.incomplete) result.kind = RESULT_NEED_MORE;
+    else if (lex_error) result = (process_result_t){ RESULT_SYNTAX_ERROR, lexer_error(&tokens) };
     else if (mode != MODE_TOKENS) {
         root = parser_parse(&parser);
-        if (allow_more && parser.incomplete) status = NEED_MORE;
+        if (allow_more && parser.incomplete) result.kind = RESULT_NEED_MORE;
         else if (parser.has_error) {
             shell_error("line %zu, column %zu: %s", parser.error_line, parser.error_col,
                         parser.error_msg);
-            status = SHELL_EXIT_SYNTAX_ERROR;
+            result = (process_result_t){ RESULT_SYNTAX_ERROR, SHELL_EXIT_SYNTAX_ERROR };
         } else if (root) {
+            result.kind = RESULT_COMMAND;
             if (mode == MODE_AST) ast_print(root, 0, stdout);
-            else {
-                shell_error("command execution is not implemented (lexer/parser stage)");
-                status = SHELL_EXIT_FAILURE;
-            }
+            else result.status = executor_run(root, shell);
         }
     }
     ast_node_free(root);
     parser_destroy(&parser);
     token_array_free(&tokens);
-    return status;
+    return result;
 }
 
-static int read_loop(bool interactive, output_mode_t mode) {
+static int read_loop(shell_state_t *shell, output_mode_t mode) {
     vector_t source = vector_init(sizeof(char));
-    int status = SHELL_EXIT_SUCCESS;
     while (true) {
-        if (interactive) {
+        if (shell->interactive) {
             if (fputs(source.count ? "> " : "mysh$ ", stderr) == EOF || fflush(stderr) == EOF) {
-                status = SHELL_EXIT_FAILURE;
+                shell_record_result(shell, (process_result_t){ RESULT_INPUT_ERROR, SHELL_EXIT_FAILURE });
                 break;
             }
         }
         int read_status = input_read_line(STDIN_FILENO, &source);
         if (read_status < 0) {
             shell_error("reading stdin: %s", strerror(errno));
-            status = SHELL_EXIT_FAILURE;
+            shell_record_result(shell, (process_result_t){ RESULT_INPUT_ERROR, SHELL_EXIT_FAILURE });
             break;
         }
         if (!read_status) {
-            if (source.count) status = process(source.data, mode, false);
+            if (source.count) shell_record_result(shell, process(shell, source.data, mode, false));
             break;
         }
-        int current = process(source.data, mode, true);
-        if (current == NEED_MORE) continue;
-        status = current;
+        process_result_t current = process(shell, source.data, mode, true);
+        if (current.kind == RESULT_NEED_MORE) continue;
+        bool stop = shell_record_result(shell, current);
         vector_destroy(&source, nullptr);
-        if (!interactive && status != SHELL_EXIT_SUCCESS) break;
+        if (stop) break;
     }
     vector_destroy(&source, nullptr);
-    return status;
+    return shell->last_status;
 }

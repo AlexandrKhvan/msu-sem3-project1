@@ -2,6 +2,7 @@
 #include "util.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 
 static bool at_end(const lexer_t *l);
 static char peek(const lexer_t *l);
@@ -13,6 +14,11 @@ static token_t scan_word(lexer_t *l);
 static token_t error_token(lexer_t *l, size_t line, size_t col, const char *message, bool incomplete);
 static bool quoted(lexer_t *l, vector_t *word, char quote);
 static void free_token_element(void *element);
+static char next_logical_char(const lexer_t *l);
+static bool name_start(char c);
+static bool name_char(char c);
+static bool numbered_redirection(const char *word);
+static const char *unsupported_char(const lexer_t *l, bool word_start);
 
 token_array_t lexer_tokenize_all(const char *input, bool *out_has_error) {
     lexer_t lexer = lexer_init(input);
@@ -55,8 +61,15 @@ token_t lexer_next_token(lexer_t *l) {
         default: return scan_word(l);
     }
     advance(l);
+    while (continuation(l)) {}
+    char next = peek(l);
+    if ((c == '<' && (next == '<' || next == '>' || next == '&' || next == '(')) ||
+        (c == '>' && (next == '|' || next == '&' || next == '(')) ||
+        (c == '&' && next == '>') || (c == '|' && next == '&') ||
+        (c == ';' && (next == ';' || next == '&'))) {
+        return error_token(l, line, col, "syntax error: unsupported operator", false);
+    }
     if (c == '>' || c == '|' || c == '&') {
-        while (continuation(l)) {}
         if (peek(l) == c) {
             advance(l);
             type = c == '>' ? TOKEN_DGREATER : c == '|' ? TOKEN_OR_IF : TOKEN_AND_IF;
@@ -144,29 +157,99 @@ static token_t scan_word(lexer_t *l) {
     size_t line = l->line, col = l->column;
     vector_t word = vector_init(sizeof(char));
     const char *error = nullptr;
+    bool protected = false, assignment = false, valid_name = true;
+    size_t bracket = SIZE_MAX;
+    bool bracket_negation = false;
     string_append(&word, "", 0);
     while (!error && !at_end(l) && !metachar(peek(l))) {
         char c = peek(l);
-        if (c == '\'' || c == '"') {
+        if (continuation(l)) {
+            continue;
+        } else if (c == '\'' || c == '"') {
+            bracket_negation = false;
+            protected = true;
+            valid_name = false;
             if (!quoted(l, &word, c)) {
                 error = c == '\''
                     ? "unexpected EOF while looking for matching SINGLE_QUOTE"
                     : "unexpected EOF while looking for matching DOUBLE_QUOTE";
             }
-        } else if (continuation(l)) {
-            continue;
         } else {
+            size_t length = word.count - 1;
+            error = unsupported_char(l, length == 0 && !protected);
+            if (error) break;
+            if (c == '[' && bracket == SIZE_MAX) {
+                bracket = length + 1;
+                bracket_negation = true;
+            } else if (bracket != SIZE_MAX) {
+                if (bracket_negation && (c == '!' || c == '^')) bracket++;
+                bracket_negation = false;
+                if (c == ']' && length > bracket) {
+                    error = "syntax error: filename patterns are not supported";
+                    break;
+                }
+            }
+            bool append_assignment = c == '+' && next_logical_char(l) == '=';
             advance(l);
             if (c == '\\') {
+                protected = true;
+                valid_name = false;
                 if (at_end(l)) { error = "unexpected EOF after backslash"; l->incomplete = true; break; }
                 c = advance(l);
+            } else {
+                if (length && valid_name && (c == '=' || append_assignment))
+                    assignment = true;
+                valid_name = valid_name && (length ? name_char(c) : name_start(c));
             }
             string_append(&word, &c, 1);
         }
     }
+    if (!error && !protected && (peek(l) == '<' || peek(l) == '>') &&
+        numbered_redirection(word.data)) {
+        error = "syntax error: explicit file descriptors are not supported";
+    }
     if (error) {
         vector_destroy(&word, nullptr);
-        return error_token(l, line, col, error, l->incomplete);
+        bool unfinished = l->incomplete && at_end(l);
+        return error_token(l, line, col, error, unfinished);
     }
-    return token_create(TOKEN_WORD, vector_take(&word), line, col);
+    token_t token = token_create(TOKEN_WORD, vector_take(&word), line, col);
+    token.quoted = protected;
+    token.assignment = assignment;
+    return token;
+}
+
+static bool name_start(char c) {
+    return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+static bool name_char(char c) { return name_start(c) || (c >= '0' && c <= '9'); }
+
+static char next_logical_char(const lexer_t *l) {
+    size_t pos = l->pos + 1;
+    while (pos + 1 < l->len && l->src[pos] == '\\' && l->src[pos + 1] == '\n') pos += 2;
+    return pos < l->len ? l->src[pos] : '\0';
+}
+
+static const char *unsupported_char(const lexer_t *l, bool word_start) {
+    char c = peek(l), next = next_logical_char(l);
+    if (c == '$' && next && (name_char(next) || strchr("{(?$!#@*-\"'", next)))
+        return "syntax error: substitutions are not supported";
+    if (c == '`') return "syntax error: command substitution is not supported";
+    if (c == '*' || c == '?') return "syntax error: filename patterns are not supported";
+    if (c == '~' && word_start) return "syntax error: tilde expansion is not supported";
+    return nullptr;
+}
+
+static bool numbered_redirection(const char *word) {
+    if (!*word) return false;
+    if (*word == '{' && name_start(word[1])) {
+        size_t i = 2;
+        while (name_char(word[i])) i++;
+        return word[i] == '}' && word[i + 1] == '\0';
+    }
+    for (size_t i = 0; word[i]; ++i) {
+        if (word[i] < '0' || word[i] > '9') return false;
+    }
+    return true;
 }

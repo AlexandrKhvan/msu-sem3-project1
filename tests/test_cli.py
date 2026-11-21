@@ -1,4 +1,3 @@
-"""Linux integration tests; run with python3 tests/test_cli.py [binary]."""
 import os
 import pty
 import select
@@ -24,7 +23,19 @@ cases = [
     (["--dump-tokens"], b"abc\0def", 1, "", "reading stdin"),
     ([], b"a |\n", 2, "", "syntax error"),
     ([], b"# comment\n\n", 0, "", ""),
-    ([], b"a\n", 1, "", "execution is not implemented"),
+    ([], b"/bin/false\n", 1, "", ""),
+    (["--dump-ast", "-c", "echo $HOME"], None, 2, "", "substitutions"),
+    (["--dump-ast", "-c", "echo *.c"], None, 2, "", "filename patterns"),
+    (["--dump-ast", "-c", "cat 2>out"], None, 2, "", "file descriptors"),
+    (["--dump-ast", "-c", "cat <<EOF"], None, 2, "", "unsupported operator"),
+    (["--dump-ast", "-c", "echo ok ; export A=1"], None, 2, "", "unsupported shell builtin"),
+    (["--dump-ast", "-c", "echo ok && A='1'"], None, 2, "", "assignments"),
+    (["--dump-ast", "-c", 'echo "$HOME"'], None, 0, "$HOME", ""),
+    (["--dump-ast", "-c", r"echo \*"], None, 0, "*", ""),
+    (["--dump-ast", "-c", "echo '2'>out"], None, 0, "out", ""),
+    (["--dump-ast", "-c", "echo if export A=1"], None, 0, "export", ""),
+    ([], b"/bin/false\n\n# comment\n", 1, "", ""),
+    ([], b"/bin/false\n\n# comment", 1, "", ""),
 ]
 for args, data, status, stdout, stderr in cases:
     p = subprocess.run([binary, *args], input=data, capture_output=True, timeout=10)
@@ -33,6 +44,19 @@ for args, data, status, stdout, stderr in cases:
     assert stderr in p.stderr.decode(), (args, p.stderr)
     if status == 2:
         assert not p.stdout, (args, p.stdout)
+
+scripts = [
+    (b"/bin/false\necho after\n", 0, b"after\n", False),
+    (b"echo before\nA=1\necho after\n", 2, b"before\n", True),
+    (b"A=1\necho after\n", 2, b"", True),
+    (b"echo before ; export A=1\necho after\n", 2, b"", True),
+    (b"/bin/false\n\n# comment\n", 1, b"", False),
+]
+for source, status, output, syntax in scripts:
+    p = subprocess.run([binary], input=source, capture_output=True, timeout=10)
+    assert p.returncode == status, (source, p.returncode, p.stderr)
+    assert (b"syntax error" in p.stderr) == syntax, (source, p.stderr)
+    assert p.stdout == output, (source, p.stdout)
 
 for source in ["echo " + "x " * 1000, " | ".join(["a"] * 500),
                " ; ".join(["a"] * 500), "(" * 100 + "a" + ")" * 100,
@@ -60,20 +84,44 @@ try:
     os.write(master, b"echo 'hello\n")
     receive(b"> ")
     os.write(master, b"world'\n")
-    assert b"execution is not implemented" in receive(b"mysh$ ")
+    assert b"hello\r\nworld\r\n" in receive(b"mysh$ ")
     os.write(master, b"a |\n")
     receive(b"> ")
     os.write(master, b"b\n")
-    assert b"execution is not implemented" in receive(b"mysh$ ")
+    assert b"simple commands only" in receive(b"mysh$ ")
     os.write(master, b"echo foo\\\n")
     receive(b"> ")
     os.write(master, b"bar\n")
     receive(b"mysh$ ")
     os.write(master, b"\x04")
-    assert p.wait(timeout=10) == 1
+    assert p.wait(timeout=10) == 0
 finally:
     if p.poll() is None:
         p.kill()
         p.wait()
     os.close(master)
-print(f"CLI: {len(cases)} cases, 5 stress cases and interactive PTY session passed")
+
+master, slave = pty.openpty()
+p = subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+os.close(slave)
+try:
+    receive(b"mysh$ ")
+    os.write(master, b"echo $HOME\n")
+    assert b"syntax error" in receive(b"mysh$ ")
+    os.write(master, b"echo valid\n")
+    assert b"\r\nvalid\r\n" in receive(b"mysh$ ")
+    os.write(master, b"export A=1\n")
+    assert b"syntax error" in receive(b"mysh$ ")
+    os.write(master, b"\n")
+    receive(b"mysh$ ")
+    os.write(master, b"# comment\n")
+    receive(b"mysh$ ")
+    os.write(master, b"\x04")
+    assert p.wait(timeout=10) == 2
+finally:
+    if p.poll() is None:
+        p.kill()
+        p.wait()
+    os.close(master)
+print(f"CLI: {len(cases)} cases, {len(scripts)} script checks, "
+      "5 stress cases and 2 interactive PTY sessions passed")

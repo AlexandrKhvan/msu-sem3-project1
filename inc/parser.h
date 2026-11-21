@@ -21,4 +21,4 @@ parser_t parser_init(const token_t *tokens, size_t count);
 void parser_destroy(parser_t *parser);
 ast_node_t *parser_parse(parser_t *parser);
 
-#endif // PARSER_H
+#endif

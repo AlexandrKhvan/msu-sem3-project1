@@ -25,6 +25,8 @@ typedef struct {
     token_type_t type;
     char *text;
     bool incomplete;
+    bool quoted;
+    bool assignment;
     size_t line;
     size_t column;
 } token_t;
@@ -35,4 +37,4 @@ const char *token_type_to_string(token_type_t type);
 const char *token_text(const token_t *tok);
 void token_print(const token_t *tok);
 
-#endif // TOKEN_H
+#endif

@@ -74,4 +74,4 @@ void ast_node_free(ast_node_t *node);
 void ast_print(const ast_node_t *node, int indent, FILE *stream);
 const char *ast_node_type_to_string(ast_node_type_t type);
 
-#endif // AST_H
+#endif
