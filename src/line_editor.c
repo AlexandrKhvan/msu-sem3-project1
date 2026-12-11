@@ -88,12 +88,11 @@ char *line_editor_prompt(bool continuation) {
 }
 
 int line_editor_read_line(int in_fd, int out_fd, const char *prompt, vector_t *buffer) {
-    if (prompt && !write_all(out_fd, prompt, strlen(prompt))) {
-        return INPUT_ERROR;
-    }
-
     struct termios original;
     if (tcgetattr(in_fd, &original) < 0) {
+        if (prompt && !write_all(out_fd, prompt, strlen(prompt))) {
+            return INPUT_ERROR;
+        }
         return input_read_line(in_fd, buffer);
     }
 
@@ -107,7 +106,19 @@ int line_editor_read_line(int in_fd, int out_fd, const char *prompt, vector_t *b
         set_res = tcsetattr(in_fd, TCSADRAIN, &raw);
     } while (set_res < 0 && errno == EINTR);
     if (set_res < 0) {
+        if (prompt && !write_all(out_fd, prompt, strlen(prompt))) {
+            return INPUT_ERROR;
+        }
         return input_read_line(in_fd, buffer);
+    }
+
+    if (prompt && !write_all(out_fd, prompt, strlen(prompt))) {
+        int saved_errno = errno;
+        do {
+            set_res = tcsetattr(in_fd, TCSADRAIN, &original);
+        } while (set_res < 0 && errno == EINTR);
+        errno = saved_errno;
+        return INPUT_ERROR;
     }
 
     editor_t ed = {
