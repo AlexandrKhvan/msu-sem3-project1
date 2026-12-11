@@ -1,8 +1,8 @@
 #include "lexer.h"
 #include "util.h"
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdint.h>
 
 static bool at_end(const lexer_t *l);
 static char peek(const lexer_t *l);
@@ -27,58 +27,115 @@ token_array_t lexer_tokenize_all(const char *input, bool *out_has_error) {
         token_t token = lexer_next_token(&lexer);
         token_type_t type = token.type;
         token_array_push(&tokens, token);
-        if (type == TOKEN_EOF || type == TOKEN_ERROR) break;
+        if (type == TOKEN_EOF || type == TOKEN_ERROR) {
+            break;
+        }
     }
     tokens.incomplete = lexer.incomplete;
-    if (out_has_error) *out_has_error = lexer.has_error;
+    if (out_has_error) {
+        *out_has_error = lexer.has_error;
+    }
     lexer_destroy(&lexer);
     return tokens;
 }
 
 lexer_t lexer_init(const char *input) {
-    return (lexer_t){ .src = input ? input : "", .len = input ? strlen(input) : 0, .line = 1, .column = 1 };
+    return (lexer_t){
+        .src = input ? input : "",
+        .len = input ? strlen(input) : 0,
+        .line = 1,
+        .column = 1
+    };
 }
 
 void lexer_destroy(lexer_t *l) {
-    if (l) { free(l->error_msg); l->error_msg = nullptr; }
+    if (l) {
+        free(l->error_msg);
+        l->error_msg = nullptr;
+    }
 }
 
 token_t lexer_next_token(lexer_t *l) {
     skip_space(l);
-    size_t line = l->line, col = l->column;
-    if (at_end(l)) return token_create(TOKEN_EOF, nullptr, line, col);
+    size_t line = l->line;
+    size_t col = l->column;
+    if (at_end(l)) {
+        return token_create(TOKEN_EOF, nullptr, line, col);
+    }
+
     token_type_t type;
     char c = peek(l);
     switch (c) {
-        case '\n': type = TOKEN_NEWLINE; break;
-        case ';': type = TOKEN_SEMICOLON; break;
-        case '(': type = TOKEN_LPAREN; break;
-        case ')': type = TOKEN_RPAREN; break;
-        case '<': type = TOKEN_LESS; break;
-        case '>': type = TOKEN_GREATER; break;
-        case '|': type = TOKEN_PIPE; break;
-        case '&': type = TOKEN_AMPERSAND; break;
-        default: return scan_word(l);
+        case '\n':
+            type = TOKEN_NEWLINE;
+            break;
+        case ';':
+            type = TOKEN_SEMICOLON;
+            break;
+        case '(':
+            type = TOKEN_LPAREN;
+            break;
+        case ')':
+            type = TOKEN_RPAREN;
+            break;
+        case '<':
+            type = TOKEN_LESS;
+            break;
+        case '>':
+            type = TOKEN_GREATER;
+            break;
+        case '|':
+            type = TOKEN_PIPE;
+            break;
+        case '&':
+            type = TOKEN_AMPERSAND;
+            break;
+        default:
+            return scan_word(l);
     }
+
     advance(l);
-    while (continuation(l)) {}
+    while (continuation(l)) {
+    }
     char next = peek(l);
-    if ((c == '<' && (next == '<' || next == '>' || next == '&' || next == '(')) ||
+    if ((c == '<' && (next == '<' || next == '&' || next == '(')) ||
         (c == '>' && (next == '|' || next == '&' || next == '(')) ||
-        (c == '&' && next == '>') || (c == '|' && next == '&') ||
         (c == ';' && (next == ';' || next == '&'))) {
         return error_token(l, line, col, "syntax error: unsupported operator", false);
     }
-    if (c == '>' || c == '|' || c == '&') {
-        if (peek(l) == c) {
+
+    if (c == '<' && next == '>') {
+        advance(l);
+        type = TOKEN_LESSGREATER;
+    } else if (c == '>' && next == '>') {
+        advance(l);
+        type = TOKEN_DGREATER;
+    } else if (c == '|' && next == '|') {
+        advance(l);
+        type = TOKEN_OR_IF;
+    } else if (c == '|' && next == '&') {
+        advance(l);
+        type = TOKEN_PIPE_AMP;
+    } else if (c == '&' && next == '&') {
+        advance(l);
+        type = TOKEN_AND_IF;
+    } else if (c == '&' && next == '>') {
+        advance(l);
+        while (continuation(l)) {
+        }
+        if (peek(l) == '>') {
             advance(l);
-            type = c == '>' ? TOKEN_DGREATER : c == '|' ? TOKEN_OR_IF : TOKEN_AND_IF;
+            type = TOKEN_AMP_DGREATER;
+        } else {
+            type = TOKEN_AMP_GREATER;
         }
     }
     return token_create(type, nullptr, line, col);
 }
 
-token_array_t token_array_init(void) { return (token_array_t){0}; }
+token_array_t token_array_init(void) {
+    return (token_array_t){0};
+}
 
 void token_array_push(token_array_t *arr, token_t token) {
     vector_t v = { arr->items, arr->count, arr->capacity, sizeof(token_t) };
@@ -89,43 +146,71 @@ void token_array_push(token_array_t *arr, token_t token) {
 }
 
 void token_array_free(token_array_t *arr) {
-    if (!arr) return;
+    if (!arr) {
+        return;
+    }
     vector_t v = { arr->items, arr->count, arr->capacity, sizeof(token_t) };
     vector_destroy(&v, free_token_element);
     *arr = token_array_init();
 }
 
-static void free_token_element(void *element) { token_free(element); }
-static bool at_end(const lexer_t *l) { return l->pos >= l->len; }
-static char peek(const lexer_t *l) { return at_end(l) ? '\0' : l->src[l->pos]; }
+static void free_token_element(void *element) {
+    token_free(element);
+}
+
+static bool at_end(const lexer_t *l) {
+    return l->pos >= l->len;
+}
+
+static char peek(const lexer_t *l) {
+    return at_end(l) ? '\0' : l->src[l->pos];
+}
 
 static char advance(lexer_t *l) {
-    if (at_end(l)) return '\0';
+    if (at_end(l)) {
+        return '\0';
+    }
     char c = l->src[l->pos++];
-    if (c == '\n') { l->line++; l->column = 1; }
-    else l->column++;
+    if (c == '\n') {
+        l->line++;
+        l->column = 1;
+    } else {
+        l->column++;
+    }
     return c;
 }
 
 static bool continuation(lexer_t *l) {
-    if (peek(l) != '\\' || l->pos + 1 >= l->len || l->src[l->pos + 1] != '\n') return false;
+    if (peek(l) != '\\' || l->pos + 1 >= l->len || l->src[l->pos + 1] != '\n') {
+        return false;
+    }
     advance(l);
     advance(l);
-    if (at_end(l)) l->incomplete = true;
+    if (at_end(l)) {
+        l->incomplete = true;
+    }
     return true;
 }
 
 static void skip_space(lexer_t *l) {
     while (!at_end(l)) {
-        if (peek(l) == ' ' || peek(l) == '\t') advance(l);
-        else if (continuation(l)) continue;
-        else if (peek(l) == '#') {
-            while (!at_end(l) && peek(l) != '\n') advance(l);
-        } else break;
+        if (peek(l) == ' ' || peek(l) == '\t') {
+            advance(l);
+        } else if (continuation(l)) {
+            continue;
+        } else if (peek(l) == '#') {
+            while (!at_end(l) && peek(l) != '\n') {
+                advance(l);
+            }
+        } else {
+            break;
+        }
     }
 }
 
-static bool metachar(char c) { return c && strchr(" \t\n|&;()<>", c); }
+static bool metachar(char c) {
+    return c && strchr(" \t\n|&;()<>", c) != nullptr;
+}
 
 static token_t error_token(lexer_t *l, size_t line, size_t col, const char *message, bool incomplete) {
     l->has_error = true;
@@ -142,10 +227,17 @@ static bool quoted(lexer_t *l, vector_t *word, char quote) {
     advance(l);
     while (!at_end(l)) {
         char c = advance(l);
-        if (c == quote) return true;
+        if (c == quote) {
+            return true;
+        }
         if (quote == '"' && c == '\\') {
-            if (peek(l) == '\n') { advance(l); continue; }
-            if (peek(l) == '"' || peek(l) == '\\') c = advance(l);
+            if (peek(l) == '\n') {
+                advance(l);
+                continue;
+            }
+            if (peek(l) == '"' || peek(l) == '\\') {
+                c = advance(l);
+            }
         }
         string_append(word, &c, 1);
     }
@@ -154,58 +246,76 @@ static bool quoted(lexer_t *l, vector_t *word, char quote) {
 }
 
 static token_t scan_word(lexer_t *l) {
-    size_t line = l->line, col = l->column;
+    size_t line = l->line;
+    size_t col = l->column;
     vector_t word = vector_init(sizeof(char));
     const char *error = nullptr;
-    bool protected = false, assignment = false, valid_name = true;
+    bool protected = false;
+    bool assignment = false;
+    bool valid_name = true;
     size_t bracket = SIZE_MAX;
     bool bracket_negation = false;
     string_append(&word, "", 0);
+
     while (!error && !at_end(l) && !metachar(peek(l))) {
         char c = peek(l);
         if (continuation(l)) {
             continue;
-        } else if (c == '\'' || c == '"') {
+        }
+        if (c == '\'' || c == '"') {
             bracket_negation = false;
             protected = true;
             valid_name = false;
             if (!quoted(l, &word, c)) {
-                error = c == '\''
-                    ? "unexpected EOF while looking for matching SINGLE_QUOTE"
-                    : "unexpected EOF while looking for matching DOUBLE_QUOTE";
-            }
-        } else {
-            size_t length = word.count - 1;
-            error = unsupported_char(l, length == 0 && !protected);
-            if (error) break;
-            if (c == '[' && bracket == SIZE_MAX) {
-                bracket = length + 1;
-                bracket_negation = true;
-            } else if (bracket != SIZE_MAX) {
-                if (bracket_negation && (c == '!' || c == '^')) bracket++;
-                bracket_negation = false;
-                if (c == ']' && length > bracket) {
-                    error = "syntax error: filename patterns are not supported";
-                    break;
+                if (c == '\'') {
+                    error = "unexpected EOF while looking for matching SINGLE_QUOTE";
+                } else {
+                    error = "unexpected EOF while looking for matching DOUBLE_QUOTE";
                 }
             }
-            bool append_assignment = c == '+' && next_logical_char(l) == '=';
-            advance(l);
-            if (c == '\\') {
-                protected = true;
-                valid_name = false;
-                if (at_end(l)) { error = "unexpected EOF after backslash"; l->incomplete = true; break; }
-                c = advance(l);
-            } else {
-                if (length && valid_name && (c == '=' || append_assignment))
-                    assignment = true;
-                valid_name = valid_name && (length ? name_char(c) : name_start(c));
-            }
-            string_append(&word, &c, 1);
+            continue;
         }
+
+        size_t length = word.count - 1;
+        error = unsupported_char(l, length == 0 && !protected);
+        if (error) {
+            break;
+        }
+        if (c == '[' && bracket == SIZE_MAX) {
+            bracket = length + 1;
+            bracket_negation = true;
+        } else if (bracket != SIZE_MAX) {
+            if (bracket_negation && (c == '!' || c == '^')) {
+                bracket++;
+            }
+            bracket_negation = false;
+            if (c == ']' && length > bracket) {
+                error = "syntax error: filename patterns are not supported";
+                break;
+            }
+        }
+
+        bool append_assignment = c == '+' && next_logical_char(l) == '=';
+        advance(l);
+        if (c == '\\') {
+            protected = true;
+            valid_name = false;
+            if (at_end(l)) {
+                error = "unexpected EOF after backslash";
+                l->incomplete = true;
+                break;
+            }
+            c = advance(l);
+        } else {
+            if (length && valid_name && (c == '=' || append_assignment)) {
+                assignment = true;
+            }
+            valid_name = valid_name && (length ? name_char(c) : name_start(c));
+        }
+        string_append(&word, &c, 1);
     }
-    if (!error && !protected && (peek(l) == '<' || peek(l) == '>') &&
-        numbered_redirection(word.data)) {
+
+    if (!error && !protected && (peek(l) == '<' || peek(l) == '>') && numbered_redirection(word.data)) {
         error = "syntax error: explicit file descriptors are not supported";
     }
     if (error) {
@@ -213,6 +323,7 @@ static token_t scan_word(lexer_t *l) {
         bool unfinished = l->incomplete && at_end(l);
         return error_token(l, line, col, error, unfinished);
     }
+
     token_t token = token_create(TOKEN_WORD, vector_take(&word), line, col);
     token.quoted = protected;
     token.assignment = assignment;
@@ -223,33 +334,51 @@ static bool name_start(char c) {
     return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
 }
 
-static bool name_char(char c) { return name_start(c) || (c >= '0' && c <= '9'); }
+static bool name_char(char c) {
+    return name_start(c) || (c >= '0' && c <= '9');
+}
 
 static char next_logical_char(const lexer_t *l) {
     size_t pos = l->pos + 1;
-    while (pos + 1 < l->len && l->src[pos] == '\\' && l->src[pos + 1] == '\n') pos += 2;
+    while (pos + 1 < l->len && l->src[pos] == '\\' && l->src[pos + 1] == '\n') {
+        pos += 2;
+    }
     return pos < l->len ? l->src[pos] : '\0';
 }
 
 static const char *unsupported_char(const lexer_t *l, bool word_start) {
-    char c = peek(l), next = next_logical_char(l);
-    if (c == '$' && next && (name_char(next) || strchr("{(?$!#@*-\"'", next)))
+    char c = peek(l);
+    char next = next_logical_char(l);
+    if (c == '$' && next && (name_char(next) || strchr("{(?$!#@*-\"'", next))) {
         return "syntax error: substitutions are not supported";
-    if (c == '`') return "syntax error: command substitution is not supported";
-    if (c == '*' || c == '?') return "syntax error: filename patterns are not supported";
-    if (c == '~' && word_start) return "syntax error: tilde expansion is not supported";
+    }
+    if (c == '`') {
+        return "syntax error: command substitution is not supported";
+    }
+    if (c == '*' || c == '?') {
+        return "syntax error: filename patterns are not supported";
+    }
+    if (c == '~' && word_start) {
+        return "syntax error: tilde expansion is not supported";
+    }
     return nullptr;
 }
 
 static bool numbered_redirection(const char *word) {
-    if (!*word) return false;
+    if (!*word) {
+        return false;
+    }
     if (*word == '{' && name_start(word[1])) {
         size_t i = 2;
-        while (name_char(word[i])) i++;
+        while (name_char(word[i])) {
+            i++;
+        }
         return word[i] == '}' && word[i + 1] == '\0';
     }
     for (size_t i = 0; word[i]; ++i) {
-        if (word[i] < '0' || word[i] > '9') return false;
+        if (word[i] < '0' || word[i] > '9') {
+            return false;
+        }
     }
     return true;
 }

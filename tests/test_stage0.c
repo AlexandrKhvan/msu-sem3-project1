@@ -9,10 +9,10 @@ void test_stage0_unsupported_lexical_syntax(void) {
         "echo $(pwd)", "echo $((1+2))", "echo *", "echo file?.c", "echo [abc]",
         "echo [!a]", "echo [^a]", "echo [\"]\"]", "echo [\"!\"]", "echo []]",
         "echo ~", "cd ~/tmp", "cat 2>out", "cat 123>>out", "cat 0<input",
-        "cat {fd}>out", "cat <<EOF", "cat <<<word", "cat <>file", "cat >&1",
-        "cat <&0", "cat >|file", "cat &>file", "cat |& next",
+        "cat {fd}>out", "cat <<EOF", "cat <<<word", "cat >&1",
+        "cat <&0", "cat >|file",
         "cat <(echo x)", "cat >(echo x)", "a ;; b", "a ;& b",
-        "echo $\\\nHOME", "cat 2\\\n>out", "cat <\\\n<EOF", "cat &\\\n>out"
+        "echo $\\\nHOME", "cat 2\\\n>out", "cat <\\\n<EOF"
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
         bool error;
@@ -52,7 +52,7 @@ void test_stage0_literal_words(void) {
 void test_stage0_contextual_syntax(void) {
     const char *cases[] = {
         "A=1 echo hi", "A='1' echo hi", "_A2=1", "A+=1", ">out A=1 echo hi",
-        "if true", "while true", "for x in a", "{ echo a ; }", "! true",
+        "if true", "while true", "for x in a",
         "function f", "f() (echo hi)", "export A=1", "set -x", "unset A",
         "alias a=b", "trap x INT", "a ; export A=1", "a && while true",
         "(a ; A=1)", "echo > /dev/tcp/host/80", "cat < '/dev/udp/host/1'"

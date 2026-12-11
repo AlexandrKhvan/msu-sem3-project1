@@ -46,6 +46,13 @@ void test_stage0_word_metadata(void);
 void test_stage0_shell_status(void);
 void test_executor_child_status(void);
 void test_executor_interrupted_wait(void);
+void test_jobs_signal_parse(void);
+void test_jobs_ast_to_string(void);
+void test_jobs_background_and_wait_unit(void);
+void test_jobs_id_reuse_and_cleanup(void);
+void test_addon6_parser_group_and_negate(void);
+void test_addon2_history_storage(void);
+void test_addon5_completion(void);
 
 int main(void) {
     TEST_SUITE_START("Lexer Tests");
@@ -104,6 +111,19 @@ int main(void) {
     TEST_SUITE_START("Executor Tests");
     RUN_TEST(test_executor_child_status);
     RUN_TEST(test_executor_interrupted_wait);
+    TEST_SUITE_END();
+
+    TEST_SUITE_START("Jobs & Signals Tests");
+    RUN_TEST(test_jobs_signal_parse);
+    RUN_TEST(test_jobs_ast_to_string);
+    RUN_TEST(test_jobs_background_and_wait_unit);
+    RUN_TEST(test_jobs_id_reuse_and_cleanup);
+    TEST_SUITE_END();
+
+    TEST_SUITE_START("Addons Tests");
+    RUN_TEST(test_addon6_parser_group_and_negate);
+    RUN_TEST(test_addon2_history_storage);
+    RUN_TEST(test_addon5_completion);
     TEST_SUITE_END();
     return g_tests_failed == 0 ? 0 : 1;
 }

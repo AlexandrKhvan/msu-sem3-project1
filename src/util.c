@@ -20,7 +20,9 @@ size_t xmul(size_t count, size_t size) {
 
 void *xmalloc(size_t count, size_t size) {
     size_t bytes = xmul(count, size);
-    if (!bytes) return nullptr;
+    if (!bytes) {
+        return nullptr;
+    }
     void *ptr = malloc(bytes);
     xcheck(ptr != nullptr, "out of memory");
     return ptr;
@@ -28,7 +30,10 @@ void *xmalloc(size_t count, size_t size) {
 
 void *xrealloc(void *ptr, size_t count, size_t size) {
     size_t bytes = xmul(count, size);
-    if (!bytes) { free(ptr); return nullptr; }
+    if (!bytes) {
+        free(ptr);
+        return nullptr;
+    }
     void *result = realloc(ptr, bytes);
     xcheck(result != nullptr, "out of memory");
     return result;
@@ -49,12 +54,19 @@ vector_t vector_init(size_t element_size) {
 
 void vector_reserve(vector_t *v, size_t count) {
     xmul(count, v->element_size);
-    if (count <= v->capacity) return;
+    if (count <= v->capacity) {
+        return;
+    }
     size_t limit = SIZE_MAX / v->element_size;
     size_t capacity = v->capacity ? v->capacity : 8;
-    if (capacity > limit) capacity = count;
+    if (capacity > limit) {
+        capacity = count;
+    }
     while (capacity < count) {
-        if (capacity > limit / 2) { capacity = count; break; }
+        if (capacity > limit / 2) {
+            capacity = count;
+            break;
+        }
         capacity *= 2;
     }
     v->data = xrealloc(v->data, capacity, v->element_size);
@@ -70,8 +82,9 @@ void vector_push(vector_t *v, const void *element) {
 
 void vector_destroy(vector_t *v, element_free_fn destroy) {
     if (destroy) {
-        for (size_t i = 0; i < v->count; ++i)
+        for (size_t i = 0; i < v->count; ++i) {
             destroy((char *)v->data + i * v->element_size);
+        }
     }
     free(v->data);
     *v = vector_init(v->element_size);
@@ -88,7 +101,9 @@ void string_append(vector_t *v, const char *text, size_t length) {
     assert(v->element_size == 1);
     xcheck(length <= SIZE_MAX - used - 1, "string size overflow");
     vector_reserve(v, used + length + 1);
-    if (length) memcpy((char *)v->data + used, text, length);
+    if (length) {
+        memcpy((char *)v->data + used, text, length);
+    }
     ((char *)v->data)[used + length] = '\0';
     v->count = used + length + 1;
 }

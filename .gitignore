@@ -30,3 +30,6 @@ gmon.out
 # Test outputs
 tests/out/
 *.tmp
+
+# PDF
+*.pdf

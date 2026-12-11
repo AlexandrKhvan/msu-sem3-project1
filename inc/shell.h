@@ -6,6 +6,8 @@ typedef struct {
     int last_status;
     bool interactive;
     bool exit_requested;
+    bool exit_warned;
+    bool foreground_stopped;
 } shell_state_t;
 
 typedef enum {

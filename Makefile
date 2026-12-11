@@ -43,6 +43,8 @@ test: $(TEST_TARGET)
 integration-test: $(TARGET)
 	python3 tests/test_cli.py ./$(TARGET)
 	python3 tests/test_executor_cli.py ./$(TARGET)
+	python3 tests/test_jobs_cli.py ./$(TARGET)
+	python3 tests/test_addons_cli.py ./$(TARGET)
 
 $(BUILD_DIR)/oom_probe: tests/helpers/oom_probe.c $(filter-out $(OBJ_DIR)/src/main.o, $(OBJ))
 	@mkdir -p $(BUILD_DIR)

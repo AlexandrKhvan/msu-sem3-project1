@@ -88,8 +88,8 @@ check("exit abc extra\necho unreachable\n", 2, error="numeric argument required"
 check("exit 3 4\necho survived\n", output="survived\n", error="too many arguments", script=True)
 check("/bin/false\n\n# keep status\nexit\n", 1, script=True)
 check("exit")
-for name in ["jobs", "fg", "bg", "kill", "wait"]:
-    check(name, 1, error="job control is not implemented")
+for name in ["fg", "bg"]:
+    check(name, 1, error="no job control")
 
 with tempfile.TemporaryDirectory(prefix="mysh-stage1-") as directory:
     root = Path(directory)
@@ -139,10 +139,6 @@ with tempfile.TemporaryDirectory(prefix="mysh-stage1-") as directory:
     check(executable(root / "bad-interpreter", "#!/missing/mysh-interpreter\n"), 126, error="mysh:")
     check("invalid", 126, error="mysh:", env=dict(os.environ, PATH=str(root)))
 
-    for source in ["echo side >out ; echo later &", "(echo side >out ; echo later &) | cat",
-                   "false && (echo side &)"]:
-        check(source, 1, error="background execution", cwd=root)
-    assert not (root / "out").exists()
     check("echo side ; export A=1", 2, error="syntax error", cwd=root)
     check("echo side ; echo $HOME", 2, error="syntax error", cwd=root)
     check("echo side >out ; echo |", 2, error="syntax error", cwd=root)

@@ -5,8 +5,17 @@ shell_state_t shell_init(bool interactive) {
 }
 
 bool shell_record_result(shell_state_t *shell, process_result_t result) {
-    if (result.kind != RESULT_EMPTY && result.kind != RESULT_NEED_MORE)
+    if (result.kind != RESULT_EMPTY && result.kind != RESULT_NEED_MORE) {
         shell->last_status = result.status;
-    return shell->exit_requested || result.kind == RESULT_INPUT_ERROR ||
-        (result.kind == RESULT_SYNTAX_ERROR && !shell->interactive);
+    }
+    if (shell->exit_requested) {
+        return true;
+    }
+    if (result.kind == RESULT_INPUT_ERROR) {
+        return true;
+    }
+    if (result.kind == RESULT_SYNTAX_ERROR && !shell->interactive) {
+        return true;
+    }
+    return false;
 }

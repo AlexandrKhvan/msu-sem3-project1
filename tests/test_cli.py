@@ -77,22 +77,24 @@ def receive(marker):
             result += os.read(master, 4096)
     return result
 
+prompt = f"{os.getcwd()}$ ".encode()
+
 try:
-    receive(b"mysh$ ")
+    receive(prompt)
     os.write(master, b"a ; ;\n")
-    assert b"syntax error" in receive(b"mysh$ ")
+    assert b"syntax error" in receive(prompt)
     os.write(master, b"echo 'hello\n")
     receive(b"> ")
     os.write(master, b"world'\n")
-    assert b"hello\r\nworld\r\n" in receive(b"mysh$ ")
+    assert b"hello\r\nworld\r\n" in receive(prompt)
     os.write(master, b"echo from-pipe |\n")
     receive(b"> ")
     os.write(master, b"cat\n")
-    assert b"\r\nfrom-pipe\r\n" in receive(b"mysh$ ")
+    assert b"\r\nfrom-pipe\r\n" in receive(prompt)
     os.write(master, b"echo foo\\\n")
     receive(b"> ")
     os.write(master, b"bar\n")
-    receive(b"mysh$ ")
+    receive(prompt)
     os.write(master, b"\x04")
     assert p.wait(timeout=10) == 0
 finally:
@@ -105,17 +107,17 @@ master, slave = pty.openpty()
 p = subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
 os.close(slave)
 try:
-    receive(b"mysh$ ")
+    receive(prompt)
     os.write(master, b"echo $HOME\n")
-    assert b"syntax error" in receive(b"mysh$ ")
+    assert b"syntax error" in receive(prompt)
     os.write(master, b"echo valid\n")
-    assert b"\r\nvalid\r\n" in receive(b"mysh$ ")
+    assert b"\r\nvalid\r\n" in receive(prompt)
     os.write(master, b"export A=1\n")
-    assert b"syntax error" in receive(b"mysh$ ")
+    assert b"syntax error" in receive(prompt)
     os.write(master, b"\n")
-    receive(b"mysh$ ")
+    receive(prompt)
     os.write(master, b"# comment\n")
-    receive(b"mysh$ ")
+    receive(prompt)
     os.write(master, b"\x04")
     assert p.wait(timeout=10) == 2
 finally:

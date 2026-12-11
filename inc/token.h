@@ -8,6 +8,7 @@ typedef enum {
     TOKEN_EOF = 0,
     TOKEN_WORD,
     TOKEN_PIPE,
+    TOKEN_PIPE_AMP,
     TOKEN_AMPERSAND,
     TOKEN_SEMICOLON,
     TOKEN_AND_IF,
@@ -17,6 +18,9 @@ typedef enum {
     TOKEN_LESS,
     TOKEN_GREATER,
     TOKEN_DGREATER,
+    TOKEN_LESSGREATER,
+    TOKEN_AMP_GREATER,
+    TOKEN_AMP_DGREATER,
     TOKEN_NEWLINE,
     TOKEN_ERROR
 } token_type_t;
