@@ -32,6 +32,8 @@ const char *token_type_to_string(token_type_t type) {
             return "TOKEN_WORD";
         case TOKEN_PIPE:
             return "TOKEN_PIPE";
+        case TOKEN_PIPE_AMP:
+            return "TOKEN_PIPE_AMP";
         case TOKEN_AMPERSAND:
             return "TOKEN_AMPERSAND";
         case TOKEN_SEMICOLON:
@@ -50,6 +52,12 @@ const char *token_type_to_string(token_type_t type) {
             return "TOKEN_GREATER";
         case TOKEN_DGREATER:
             return "TOKEN_DGREATER";
+        case TOKEN_LESSGREATER:
+            return "TOKEN_LESSGREATER";
+        case TOKEN_AMP_GREATER:
+            return "TOKEN_AMP_GREATER";
+        case TOKEN_AMP_DGREATER:
+            return "TOKEN_AMP_DGREATER";
         case TOKEN_NEWLINE:
             return "TOKEN_NEWLINE";
         case TOKEN_ERROR:
@@ -71,21 +79,45 @@ void token_print(const token_t *tok) {
 }
 
 const char *token_text(const token_t *tok) {
-    if (tok->text) return tok->text;
+    if (tok->text) {
+        return tok->text;
+    }
     switch (tok->type) {
-        case TOKEN_PIPE: return "|";
-        case TOKEN_AMPERSAND: return "&";
-        case TOKEN_SEMICOLON: return ";";
-        case TOKEN_AND_IF: return "&&";
-        case TOKEN_OR_IF: return "||";
-        case TOKEN_LPAREN: return "(";
-        case TOKEN_RPAREN: return ")";
-        case TOKEN_LESS: return "<";
-        case TOKEN_GREATER: return ">";
-        case TOKEN_DGREATER: return ">>";
-        case TOKEN_NEWLINE: return "\n";
-        case TOKEN_WORD: return "";
-        case TOKEN_ERROR: return "out of memory";
-        default: return token_type_to_string(tok->type);
+        case TOKEN_PIPE:
+            return "|";
+        case TOKEN_PIPE_AMP:
+            return "|&";
+        case TOKEN_AMPERSAND:
+            return "&";
+        case TOKEN_SEMICOLON:
+            return ";";
+        case TOKEN_AND_IF:
+            return "&&";
+        case TOKEN_OR_IF:
+            return "||";
+        case TOKEN_LPAREN:
+            return "(";
+        case TOKEN_RPAREN:
+            return ")";
+        case TOKEN_LESS:
+            return "<";
+        case TOKEN_GREATER:
+            return ">";
+        case TOKEN_DGREATER:
+            return ">>";
+        case TOKEN_LESSGREATER:
+            return "<>";
+        case TOKEN_AMP_GREATER:
+            return "&>";
+        case TOKEN_AMP_DGREATER:
+            return "&>>";
+        case TOKEN_NEWLINE:
+            return "\n";
+        case TOKEN_WORD:
+            return "";
+        case TOKEN_ERROR:
+            return "out of memory";
+        default:
+            return token_type_to_string(tok->type);
     }
 }

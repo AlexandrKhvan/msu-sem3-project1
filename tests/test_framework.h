@@ -79,4 +79,4 @@ extern int g_tests_failed;
         } \
     } while (0)
 
-#endif // TEST_FRAMEWORK_H
+#endif

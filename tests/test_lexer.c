@@ -102,7 +102,6 @@ void test_lexer_single_quotes(void) {
     ASSERT_EQ(tokens.items[2].type, TOKEN_WORD);
     ASSERT_STR_EQ(token_text(&tokens.items[2]), "a\\b");
 
-    // Empty single quotes produce zero-length word
     ASSERT_EQ(tokens.items[3].type, TOKEN_WORD);
     ASSERT_STR_EQ(token_text(&tokens.items[3]), "");
 

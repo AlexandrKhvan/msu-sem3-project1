@@ -8,6 +8,7 @@ typedef enum {
     TOKEN_EOF = 0,
     TOKEN_WORD,
     TOKEN_PIPE,
+    TOKEN_PIPE_AMP,
     TOKEN_AMPERSAND,
     TOKEN_SEMICOLON,
     TOKEN_AND_IF,
@@ -17,6 +18,9 @@ typedef enum {
     TOKEN_LESS,
     TOKEN_GREATER,
     TOKEN_DGREATER,
+    TOKEN_LESSGREATER,
+    TOKEN_AMP_GREATER,
+    TOKEN_AMP_DGREATER,
     TOKEN_NEWLINE,
     TOKEN_ERROR
 } token_type_t;
@@ -25,6 +29,8 @@ typedef struct {
     token_type_t type;
     char *text;
     bool incomplete;
+    bool quoted;
+    bool assignment;
     size_t line;
     size_t column;
 } token_t;
@@ -35,4 +41,4 @@ const char *token_type_to_string(token_type_t type);
 const char *token_text(const token_t *tok);
 void token_print(const token_t *tok);
 
-#endif // TOKEN_H
+#endif
