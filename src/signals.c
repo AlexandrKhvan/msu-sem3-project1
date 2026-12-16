@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+// флаги для обработчиков сигналов (внутри них ничего кроме записи в флаг делать нельзя)
 static volatile sig_atomic_t sigchld_received = 0;
 static volatile sig_atomic_t sigint_received = 0;
 
@@ -17,17 +18,21 @@ static bool equals_ignore_case(const char *a, const char *b);
 void signals_init_shell(bool interactive) {
     sigchld_received = 0;
     sigint_received = 0;
+    // SA_RESTART: завершение фонового ребенка не должно срывать read/write оболочки
     set_handler(SIGCHLD, on_sigchld, SA_RESTART);
     if (!interactive) {
         return;
     }
+    // без SA_RESTART: Ctrl-C должен сразу прерывать read/waitpid с EINTR
     set_handler(SIGINT, on_sigint, 0);
     set_handler(SIGQUIT, SIG_IGN, 0);
     set_handler(SIGTSTP, SIG_IGN, 0);
     set_handler(SIGTTIN, SIG_IGN, 0);
+    // без игнора SIGTTOU вызов tcsetpgrp() из фона остановил бы сам mysh
     set_handler(SIGTTOU, SIG_IGN, 0);
 }
 
+// сбрасываем сигналы в ребенке: execv сохраняет SIG_IGN, и без этого программа не ловила бы SIGTSTP/SIGQUIT
 void signals_reset_child(void) {
     static const int reset[] = {SIGINT, SIGQUIT, SIGTSTP, SIGTTIN, SIGTTOU, SIGCHLD};
     for (size_t i = 0; i < sizeof(reset) / sizeof(*reset); ++i) {
@@ -104,6 +109,7 @@ int signal_parse(const char *spec) {
 
 static void on_sigchld(int signo) {
     (void)signo;
+    // сохраняем errno, чтобы сигнал не сломал его в прерванном системном вызове
     int saved_errno = errno;
     sigchld_received = 1;
     errno = saved_errno;

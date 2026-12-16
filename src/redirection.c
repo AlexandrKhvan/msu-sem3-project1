@@ -7,6 +7,7 @@
 static bool save_one_fd(int target, saved_stdio_t *saved);
 static bool apply_one(const redirection_t *redir);
 
+// применяем перенаправления строго слева направо; при первой ошибке останавливаемся
 bool redirections_apply(const redirection_t *redirs, size_t count) {
     for (size_t i = 0; i < count; ++i) {
         if (!apply_one(&redirs[i])) {
@@ -46,6 +47,7 @@ bool redirections_restore(const saved_stdio_t *saved) {
         }
         int copy = saved->fd[target];
         if (copy < 0) {
+            // до команды этот дескриптор был закрыт -> закрываем обратно
             fd_close(target);
         } else {
             if (fd_replace(copy, target) < 0) {
@@ -60,9 +62,11 @@ bool redirections_restore(const saved_stdio_t *saved) {
 
 static bool save_one_fd(int target, saved_stdio_t *saved) {
     if (saved->changed[target]) {
+        // уже сохраняли исходный FD (например при > a > b), не затираем
         return true;
     }
     int copy = fd_duplicate(target);
+    // EBADF значит FD изначально был закрыт (сохраняем -1)
     if (copy < 0 && errno != EBADF) {
         shell_error("saving descriptor %d: %s", target, strerror(errno));
         return false;
@@ -82,6 +86,7 @@ static bool apply_one(const redirection_t *redir) {
             target = STDIN_FILENO;
             break;
         case REDIR_RDWR:
+            // <> открывает на чтение и запись без обнуления файла (без O_TRUNC)
             flags = O_RDWR | O_CREAT;
             target = STDIN_FILENO;
             break;
@@ -115,6 +120,7 @@ static bool apply_one(const redirection_t *redir) {
     }
 
     if (both) {
+        // для &> и &>> делаем один open и два dup2, чтобы stdout и stderr делили одну позицию в файле
         if (fd != STDOUT_FILENO && fd_replace(fd, STDOUT_FILENO) < 0) {
             int error = errno;
             fd_close(fd);
@@ -136,6 +142,7 @@ static bool apply_one(const redirection_t *redir) {
     }
 
     if (fd == target) {
+        // target был закрыт и open() сам выдал нужный номер, dup2 не нужен
         return true;
     }
     int result = fd_replace(fd, target);

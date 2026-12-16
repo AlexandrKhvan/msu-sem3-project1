@@ -35,6 +35,7 @@ int main(int argc, char **argv) {
         usage(argv[0]);
         return SHELL_EXIT_SUCCESS;
     }
+    // интерактивный режим: обычный запуск без -c и stdin привязан к терминалу
     bool interactive = options.mode == MODE_EXEC && !options.command && isatty(STDIN_FILENO);
     shell_state_t shell = shell_init(interactive);
     if (options.mode == MODE_EXEC) {
@@ -160,6 +161,7 @@ static int read_loop(shell_state_t *shell, int mode) {
     vector_t source = vector_init(sizeof(char));
     while (true) {
         if (!source.count) {
+            // уведомления о Done/Stopped печатаем только перед основным prompt, не посреди многострочного "> "
             if (shell->interactive) {
                 jobs_notify();
             } else {
@@ -196,6 +198,7 @@ static int read_loop(shell_state_t *shell, int mode) {
                 break;
             }
             if (shell->interactive && jobs_has_stopped() && !shell->exit_warned) {
+                // первый Ctrl-D при остановленных заданиях только предупреждает; второй выйдет
                 (void)fputc('\n', stderr);
                 shell_cmd_error("exit", "there are stopped jobs");
                 shell->exit_warned = true;
@@ -203,12 +206,14 @@ static int read_loop(shell_state_t *shell, int mode) {
                 continue;
             }
             if (shell->interactive) {
+                // перед выходом шлем SIGHUP всем незавершенным заданиям (кроме disown)
                 jobs_hup_all();
             }
             break;
         }
         process_result_t current = process(shell, source.data, mode, true);
         if (current.kind == RESULT_NEED_MORE) {
+            // незакрытая кавычка, '\' в конце или оператор вроде '|'/'&&' -> дочитываем следующую строку
             continue;
         }
         if (current.kind == RESULT_SYNTAX_ERROR) {

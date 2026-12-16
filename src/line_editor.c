@@ -1,6 +1,7 @@
 #include "line_editor.h"
 #include "common.h"
 #include "completion.h"
+#include "fd.h"
 #include "history.h"
 #include "input.h"
 #include "signals.h"
@@ -11,56 +12,55 @@
 #include <termios.h>
 #include <unistd.h>
 
+// ASCII-коды управляющих клавиш для побайтового чтения в raw mode
 enum {
-    KEY_CTRL_A = 0x01,
-    KEY_CTRL_C = 0x03,
-    KEY_CTRL_D = 0x04,
-    KEY_CTRL_E = 0x05,
-    KEY_BACKSPACE_BS = 0x08,
-    KEY_TAB = 0x09,
-    KEY_ENTER_LF = 0x0a,
-    KEY_CTRL_K = 0x0b,
-    KEY_CTRL_L = 0x0c,
-    KEY_ENTER_CR = 0x0d,
-    KEY_CTRL_R = 0x12,
-    KEY_CTRL_U = 0x15,
-    KEY_CTRL_W = 0x17,
-    KEY_CTRL_Z = 0x1a,
-    KEY_ESC = 0x1b,
-    KEY_CTRL_BACKSLASH = 0x1c,
-    KEY_PRINTABLE_MIN = 0x20,
-    KEY_PRINTABLE_MAX = 0x7e,
-    KEY_BACKSPACE_DEL = 0x7f
+    KEY_CTRL_A = 0x01,         // курсор в начало строки
+    KEY_CTRL_C = 0x03,         // сброс ввода строки
+    KEY_CTRL_D = 0x04,         // EOF на пустой строке
+    KEY_CTRL_E = 0x05,         // курсор в конец строки
+    KEY_BACKSPACE_BS = 0x08,   // Backspace (Ctrl-H)
+    KEY_TAB = 0x09,            // автодополнение
+    KEY_ENTER_LF = 0x0a,       // '\n'
+    KEY_CTRL_K = 0x0b,         // удалить от курсора до конца строки
+    KEY_CTRL_L = 0x0c,         // очистить экран
+    KEY_ENTER_CR = 0x0d,       // Enter ('\r' при выключенном ICRNL)
+    KEY_CTRL_R = 0x12,         // поиск по истории
+    KEY_CTRL_U = 0x15,         // удалить от начала строки до курсора
+    KEY_CTRL_W = 0x17,         // удалить слово слева
+    KEY_CTRL_Z = 0x1a,         // игнорируем на вводе
+    KEY_ESC = 0x1b,            // начало escape-последовательности (стрелки, Home/End/Del)
+    KEY_CTRL_BACKSLASH = 0x1c, // игнорируем на вводе
+    KEY_PRINTABLE_MIN = 0x20,  // пробел (первый печатный ASCII)
+    KEY_PRINTABLE_MAX = 0x7e,  // '~' (последний печатный ASCII)
+    KEY_BACKSPACE_DEL = 0x7f   // Backspace в Linux/xterm
 };
 
-#define SEARCH_EDIT 0
-#define SEARCH_RUN 1
-#define SEARCH_CANCEL 2
+#define SEARCH_EDIT 0   // вышли из Ctrl-R по Esc/стрелке -> редактируем дальше
+#define SEARCH_RUN 1    // вышли по Enter -> сразу запускаем команду
+#define SEARCH_CANCEL 2 // вышли по Ctrl-C -> вернули старую строку
 
 typedef struct {
     int in_fd;
     int out_fd;
     const char *prompt;
-    vector_t line;
+    vector_t line;      // байты строки без '\0' (count = длина)
     size_t cursor;
-    size_t hist_pos;
-    char *saved_draft;
-    bool prev_tab;
+    size_t hist_pos;    // history_count() = текущий черновик пользователя
+    char *saved_draft;  // сохраненный черновик при листании истории вверх
+    bool prev_tab;      // был ли прошлый символ Tab (для списка на второй Tab)
 } editor_t;
 
-static bool write_all(int fd, const char *data, size_t length);
+static int set_termios(int fd, const struct termios *tio);
 static int read_byte(int fd, unsigned char *out);
 static bool byte_ready_soon(int fd, int timeout_ms);
+static char *copy_line_text(const editor_t *ed);
 static void redraw_line(const editor_t *ed);
 static void set_line_text(editor_t *ed, const char *text);
 static void move_cursor_left(int out_fd, size_t n);
 static void move_cursor_right(int out_fd, size_t n);
 static void insert_char(editor_t *ed, char ch);
-static void delete_before_cursor(editor_t *ed);
-static void delete_under_cursor(editor_t *ed);
+static void delete_range(editor_t *ed, size_t start, size_t end);
 static void delete_prev_word(editor_t *ed);
-static void delete_to_start(editor_t *ed);
-static void delete_to_end(editor_t *ed);
 static void history_step(editor_t *ed, int delta);
 static void handle_escape(editor_t *ed);
 static void handle_tab(editor_t *ed);
@@ -90,33 +90,29 @@ char *line_editor_prompt(bool continuation) {
 int line_editor_read_line(int in_fd, int out_fd, const char *prompt, vector_t *buffer) {
     struct termios original;
     if (tcgetattr(in_fd, &original) < 0) {
-        if (prompt && !write_all(out_fd, prompt, strlen(prompt))) {
+        if (prompt && !fd_write_all(out_fd, prompt, strlen(prompt))) {
             return INPUT_ERROR;
         }
         return input_read_line(in_fd, buffer);
     }
 
+    // включаем raw mode: читаем по 1 байту (VMIN=1), без эха и без перехвата Ctrl-C/Ctrl-Z/Ctrl-S драйвером
     struct termios raw = original;
     raw.c_iflag &= ~(tcflag_t)(ICRNL | IXON);
     raw.c_lflag &= ~(tcflag_t)(ICANON | ECHO | ISIG | IEXTEN);
     raw.c_cc[VMIN] = 1;
     raw.c_cc[VTIME] = 0;
-    int set_res;
-    do {
-        set_res = tcsetattr(in_fd, TCSADRAIN, &raw);
-    } while (set_res < 0 && errno == EINTR);
-    if (set_res < 0) {
-        if (prompt && !write_all(out_fd, prompt, strlen(prompt))) {
+    if (set_termios(in_fd, &raw) < 0) {
+        if (prompt && !fd_write_all(out_fd, prompt, strlen(prompt))) {
             return INPUT_ERROR;
         }
         return input_read_line(in_fd, buffer);
     }
 
-    if (prompt && !write_all(out_fd, prompt, strlen(prompt))) {
+    // prompt печатаем строго ПОСЛЕ включения raw mode (иначе быстрый Ctrl-D в тестах прилетал в канонический режим)
+    if (prompt && !fd_write_all(out_fd, prompt, strlen(prompt))) {
         int saved_errno = errno;
-        do {
-            set_res = tcsetattr(in_fd, TCSADRAIN, &original);
-        } while (set_res < 0 && errno == EINTR);
+        (void)set_termios(in_fd, &original);
         errno = saved_errno;
         return INPUT_ERROR;
     }
@@ -137,7 +133,7 @@ int line_editor_read_line(int in_fd, int out_fd, const char *prompt, vector_t *b
         unsigned char ch = 0;
         int status = read_byte(in_fd, &ch);
         if (status == INPUT_INTERRUPTED) {
-            (void)write_all(out_fd, "^C\n", 3);
+            (void)fd_write_all(out_fd, "^C\n", 3);
             result = INPUT_INTERRUPTED;
             break;
         }
@@ -160,7 +156,7 @@ int line_editor_read_line(int in_fd, int out_fd, const char *prompt, vector_t *b
         }
 
         if (ch == KEY_ENTER_CR || ch == KEY_ENTER_LF) {
-            if (!write_all(out_fd, "\n", 1)) {
+            if (!fd_write_all(out_fd, "\n", 1)) {
                 result = INPUT_ERROR;
                 break;
             }
@@ -172,7 +168,7 @@ int line_editor_read_line(int in_fd, int out_fd, const char *prompt, vector_t *b
             break;
         }
         if (ch == KEY_CTRL_C) {
-            (void)write_all(out_fd, "^C\n", 3);
+            (void)fd_write_all(out_fd, "^C\n", 3);
             result = INPUT_INTERRUPTED;
             break;
         }
@@ -197,11 +193,11 @@ int line_editor_read_line(int in_fd, int out_fd, const char *prompt, vector_t *b
             continue;
         }
         if (ch == KEY_CTRL_U) {
-            delete_to_start(&ed);
+            delete_range(&ed, 0, ed.cursor);
             continue;
         }
         if (ch == KEY_CTRL_K) {
-            delete_to_end(&ed);
+            delete_range(&ed, ed.cursor, ed.line.count);
             continue;
         }
         if (ch == KEY_CTRL_W) {
@@ -209,14 +205,14 @@ int line_editor_read_line(int in_fd, int out_fd, const char *prompt, vector_t *b
             continue;
         }
         if (ch == KEY_CTRL_L) {
-            (void)write_all(out_fd, "\x1b[2J\x1b[H", 7);
+            (void)fd_write_all(out_fd, "\x1b[2J\x1b[H", 7);
             redraw_line(&ed);
             continue;
         }
         if (ch == KEY_CTRL_R) {
             int outcome = handle_reverse_search(&ed);
             if (outcome == SEARCH_RUN) {
-                if (!write_all(out_fd, "\n", 1)) {
+                if (!fd_write_all(out_fd, "\n", 1)) {
                     result = INPUT_ERROR;
                     break;
                 }
@@ -234,7 +230,9 @@ int line_editor_read_line(int in_fd, int out_fd, const char *prompt, vector_t *b
             continue;
         }
         if (ch == KEY_BACKSPACE_DEL || ch == KEY_BACKSPACE_BS) {
-            delete_before_cursor(&ed);
+            if (ed.cursor > 0) {
+                delete_range(&ed, ed.cursor - 1, ed.cursor);
+            }
             continue;
         }
         if (ch == KEY_ESC) {
@@ -246,32 +244,21 @@ int line_editor_read_line(int in_fd, int out_fd, const char *prompt, vector_t *b
         }
     }
 
+    // всегда возвращаем исходный termios, иначе внешние программы получат сломанный терминал
     int saved_errno = errno;
-    do {
-        set_res = tcsetattr(in_fd, TCSADRAIN, &original);
-    } while (set_res < 0 && errno == EINTR);
+    (void)set_termios(in_fd, &original);
     errno = saved_errno;
     free(ed.saved_draft);
     vector_destroy(&ed.line, nullptr);
     return result;
 }
 
-static bool write_all(int fd, const char *data, size_t length) {
-    while (length) {
-        ssize_t n = write(fd, data, length);
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            if (n == 0) {
-                errno = EIO;
-            }
-            return false;
-        }
-        data += n;
-        length -= (size_t)n;
-    }
-    return true;
+static int set_termios(int fd, const struct termios *tio) {
+    int res;
+    do {
+        res = tcsetattr(fd, TCSADRAIN, tio);
+    } while (res < 0 && errno == EINTR);
+    return res;
 }
 
 static int read_byte(int fd, unsigned char *out) {
@@ -293,6 +280,7 @@ static int read_byte(int fd, unsigned char *out) {
     }
 }
 
+// проверяем через select, есть ли байт в ближайшие timeout_ms: отличает одиночный Esc от стрелок
 static bool byte_ready_soon(int fd, int timeout_ms) {
     fd_set rfds;
     FD_ZERO(&rfds);
@@ -306,6 +294,15 @@ static bool byte_ready_soon(int fd, int timeout_ms) {
         res = select(fd + 1, &rfds, nullptr, nullptr, &tv);
     } while (res < 0 && errno == EINTR);
     return res > 0 && FD_ISSET(fd, &rfds);
+}
+
+static char *copy_line_text(const editor_t *ed) {
+    char *copy = xmalloc(ed->line.count + 1, 1);
+    if (ed->line.count) {
+        memcpy(copy, ed->line.data, ed->line.count);
+    }
+    copy[ed->line.count] = '\0';
+    return copy;
 }
 
 static void redraw_line(const editor_t *ed) {
@@ -323,7 +320,7 @@ static void redraw_line(const editor_t *ed) {
             string_append(&frame, move, (size_t)n);
         }
     }
-    (void)write_all(ed->out_fd, frame.data, frame.count - 1);
+    (void)fd_write_all(ed->out_fd, frame.data, frame.count - 1);
     vector_destroy(&frame, nullptr);
 }
 
@@ -339,13 +336,14 @@ static void set_line_text(editor_t *ed, const char *text) {
 }
 
 static void move_cursor_left(int out_fd, size_t n) {
+    // при n == 0 выходим, иначе терминал трактует "\x1b[0D" как сдвиг на 1
     if (n == 0) {
         return;
     }
     char move[32];
     int len = snprintf(move, sizeof(move), "\x1b[%zuD", n);
     if (len > 0) {
-        (void)write_all(out_fd, move, (size_t)len);
+        (void)fd_write_all(out_fd, move, (size_t)len);
     }
 }
 
@@ -356,7 +354,7 @@ static void move_cursor_right(int out_fd, size_t n) {
     char move[32];
     int len = snprintf(move, sizeof(move), "\x1b[%zuC", n);
     if (len > 0) {
-        (void)write_all(out_fd, move, (size_t)len);
+        (void)fd_write_all(out_fd, move, (size_t)len);
     }
 }
 
@@ -371,48 +369,35 @@ static void insert_char(editor_t *ed, char ch) {
     ed->line.count++;
     ed->cursor++;
     if (tail == 0) {
-        (void)write_all(ed->out_fd, &ch, 1);
+        (void)fd_write_all(ed->out_fd, &ch, 1);
     } else {
-        (void)write_all(ed->out_fd, &buf[ed->cursor - 1], tail + 1);
+        (void)fd_write_all(ed->out_fd, &buf[ed->cursor - 1], tail + 1);
         move_cursor_left(ed->out_fd, tail);
     }
 }
 
-static void delete_before_cursor(editor_t *ed) {
-    if (ed->cursor == 0) {
+static void delete_range(editor_t *ed, size_t start, size_t end) {
+    if (start >= end || end > ed->line.count) {
         return;
     }
     char *buf = ed->line.data;
-    size_t tail = ed->line.count - ed->cursor;
+    size_t move_left = ed->cursor - start;
+    size_t tail = ed->line.count - end;
     if (tail > 0) {
-        memmove(&buf[ed->cursor - 1], &buf[ed->cursor], tail);
+        memmove(&buf[start], &buf[end], tail);
     }
-    ed->line.count--;
-    ed->cursor--;
-    if (tail == 0) {
-        (void)write_all(ed->out_fd, "\b \b", 3);
-    } else {
-        (void)write_all(ed->out_fd, "\b", 1);
-        (void)write_all(ed->out_fd, &buf[ed->cursor], tail);
-        (void)write_all(ed->out_fd, "\x1b[K", 3);
-        move_cursor_left(ed->out_fd, tail);
-    }
-}
-
-static void delete_under_cursor(editor_t *ed) {
-    if (ed->cursor >= ed->line.count) {
+    ed->line.count -= (end - start);
+    ed->cursor = start;
+    if (move_left == 1 && tail == 0) {
+        // быстрый Backspace в конце строки: назад, пробел, назад
+        (void)fd_write_all(ed->out_fd, "\b \b", 3);
         return;
     }
-    char *buf = ed->line.data;
-    size_t tail = ed->line.count - ed->cursor - 1;
+    move_cursor_left(ed->out_fd, move_left);
     if (tail > 0) {
-        memmove(&buf[ed->cursor], &buf[ed->cursor + 1], tail);
+        (void)fd_write_all(ed->out_fd, &buf[start], tail);
     }
-    ed->line.count--;
-    if (tail > 0) {
-        (void)write_all(ed->out_fd, &buf[ed->cursor], tail);
-    }
-    (void)write_all(ed->out_fd, "\x1b[K", 3);
+    (void)fd_write_all(ed->out_fd, "\x1b[K", 3);
     move_cursor_left(ed->out_fd, tail);
 }
 
@@ -428,47 +413,7 @@ static void delete_prev_word(editor_t *ed) {
     while (start > 0 && buf[start - 1] != ' ' && buf[start - 1] != '\t') {
         start--;
     }
-    size_t removed = ed->cursor - start;
-    size_t tail = ed->line.count - ed->cursor;
-    if (tail > 0) {
-        memmove(&buf[start], &buf[ed->cursor], tail);
-    }
-    ed->line.count -= removed;
-    ed->cursor = start;
-    move_cursor_left(ed->out_fd, removed);
-    if (tail > 0) {
-        (void)write_all(ed->out_fd, &buf[start], tail);
-    }
-    (void)write_all(ed->out_fd, "\x1b[K", 3);
-    move_cursor_left(ed->out_fd, tail);
-}
-
-static void delete_to_start(editor_t *ed) {
-    if (ed->cursor == 0) {
-        return;
-    }
-    char *buf = ed->line.data;
-    size_t old_cursor = ed->cursor;
-    size_t tail = ed->line.count - ed->cursor;
-    if (tail > 0) {
-        memmove(buf, &buf[ed->cursor], tail);
-    }
-    ed->line.count = tail;
-    ed->cursor = 0;
-    move_cursor_left(ed->out_fd, old_cursor);
-    if (tail > 0) {
-        (void)write_all(ed->out_fd, buf, tail);
-    }
-    (void)write_all(ed->out_fd, "\x1b[K", 3);
-    move_cursor_left(ed->out_fd, tail);
-}
-
-static void delete_to_end(editor_t *ed) {
-    if (ed->cursor >= ed->line.count) {
-        return;
-    }
-    ed->line.count = ed->cursor;
-    (void)write_all(ed->out_fd, "\x1b[K", 3);
+    delete_range(ed, start, ed->cursor);
 }
 
 static void history_step(editor_t *ed, int delta) {
@@ -482,11 +427,7 @@ static void history_step(editor_t *ed, int delta) {
         }
         if (ed->hist_pos == total) {
             free(ed->saved_draft);
-            ed->saved_draft = xmalloc(ed->line.count + 1, 1);
-            if (ed->line.count) {
-                memcpy(ed->saved_draft, ed->line.data, ed->line.count);
-            }
-            ed->saved_draft[ed->line.count] = '\0';
+            ed->saved_draft = copy_line_text(ed);
         }
         ed->hist_pos--;
         set_line_text(ed, history_get(ed->hist_pos));
@@ -513,6 +454,7 @@ static void handle_escape(editor_t *ed) {
     if (read_byte(ed->in_fd, &seq1) != INPUT_LINE) {
         return;
     }
+    // поддерживаем стандартные CSI ('[') и SS3 ('O' в некоторых режимах xterm)
     if (seq1 != '[' && seq1 != 'O') {
         return;
     }
@@ -531,14 +473,14 @@ static void handle_escape(editor_t *ed) {
     if (seq2 == 'D') {
         if (ed->cursor > 0) {
             ed->cursor--;
-            (void)write_all(ed->out_fd, "\x1b[D", 3);
+            (void)fd_write_all(ed->out_fd, "\x1b[D", 3);
         }
         return;
     }
     if (seq2 == 'C') {
         if (ed->cursor < ed->line.count) {
             ed->cursor++;
-            (void)write_all(ed->out_fd, "\x1b[C", 3);
+            (void)fd_write_all(ed->out_fd, "\x1b[C", 3);
         }
         return;
     }
@@ -555,6 +497,7 @@ static void handle_escape(editor_t *ed) {
     if (seq1 == '[' && seq2 >= '0' && seq2 <= '9') {
         unsigned char code = seq2;
         unsigned char final = 0;
+        // дочитываем до финального байта CSI (0x40..0x7e), чтобы хвост неизвестных клавиш не печатался в строку
         while (read_byte(ed->in_fd, &final) == INPUT_LINE) {
             if (final >= 0x40 && final <= 0x7e) {
                 break;
@@ -562,7 +505,7 @@ static void handle_escape(editor_t *ed) {
         }
         if (final == '~') {
             if (code == '3') {
-                delete_under_cursor(ed);
+                delete_range(ed, ed->cursor, ed->cursor + 1);
             } else if (code == '1' || code == '7') {
                 move_cursor_left(ed->out_fd, ed->cursor);
                 ed->cursor = 0;
@@ -595,11 +538,7 @@ static void replace_word_range(editor_t *ed, size_t start, size_t end, const cha
 }
 
 static void handle_tab(editor_t *ed) {
-    char *snapshot = xmalloc(ed->line.count + 1, 1);
-    if (ed->line.count) {
-        memcpy(snapshot, ed->line.data, ed->line.count);
-    }
-    snapshot[ed->line.count] = '\0';
+    char *snapshot = copy_line_text(ed);
 
     completion_result_t res = completion_find(snapshot, ed->cursor);
     free(snapshot);
@@ -622,9 +561,11 @@ static void handle_tab(editor_t *ed) {
     size_t cur_len = ed->cursor - res.word_start;
     size_t lcp_len = res.common_prefix ? strlen(res.common_prefix) : 0;
     if (lcp_len > cur_len) {
+        // несколько совпадений: сначала дописываем общий префикс
         replace_word_range(ed, res.word_start, ed->cursor, res.common_prefix, '\0');
         ed->prev_tab = true;
     } else if (ed->prev_tab) {
+        // второй Tab подряд без удлинения: печатаем все варианты и перерисовываем строку
         vector_t listing = vector_init(sizeof(char));
         string_append(&listing, "\n", 1);
         for (size_t i = 0; i < res.items.count; ++i) {
@@ -637,7 +578,7 @@ static void handle_tab(editor_t *ed) {
             }
         }
         string_append(&listing, "\n", 1);
-        (void)write_all(ed->out_fd, listing.data, listing.count - 1);
+        (void)fd_write_all(ed->out_fd, listing.data, listing.count - 1);
         vector_destroy(&listing, nullptr);
         redraw_line(ed);
         ed->prev_tab = false;
@@ -657,16 +598,12 @@ static void redraw_search(int out_fd, const char *query, ssize_t match_idx) {
         string_append(&frame, matched, strlen(matched));
     }
     string_append(&frame, "\x1b[K", 3);
-    (void)write_all(out_fd, frame.data, frame.count - 1);
+    (void)fd_write_all(out_fd, frame.data, frame.count - 1);
     vector_destroy(&frame, nullptr);
 }
 
 static int handle_reverse_search(editor_t *ed) {
-    char *saved_line = xmalloc(ed->line.count + 1, 1);
-    if (ed->line.count) {
-        memcpy(saved_line, ed->line.data, ed->line.count);
-    }
-    saved_line[ed->line.count] = '\0';
+    char *saved_line = copy_line_text(ed);
     size_t saved_cursor = ed->cursor;
 
     vector_t query = vector_init(sizeof(char));
@@ -715,6 +652,7 @@ static int handle_reverse_search(editor_t *ed) {
             break;
         }
         if (ch == KEY_CTRL_R) {
+            // повторный Ctrl-R ищет более старое совпадение выше в истории
             if (match_idx > 0) {
                 ssize_t earlier = history_search_backward(query.data, (size_t)(match_idx - 1));
                 if (earlier >= 0) {
