@@ -161,7 +161,6 @@ static int read_loop(shell_state_t *shell, int mode) {
     vector_t source = vector_init(sizeof(char));
     while (true) {
         if (!source.count) {
-            // уведомления о Done/Stopped печатаем только перед основным prompt, не посреди многострочного "> "
             if (shell->interactive) {
                 jobs_notify();
             } else {

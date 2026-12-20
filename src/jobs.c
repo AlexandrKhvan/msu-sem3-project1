@@ -233,10 +233,11 @@ int jobs_wait_foreground(int job_id, bool *out_stopped) {
         }
 
         int status = 0;
+        pid_t target = (job_control && job->pgid > 0) ? -job->pgid : -1;
         pid_t pid;
         do {
-            // ждем -1 (любого ребенка) с WUNTRACED: ловим Ctrl-Z и заодно подбираем фоновых зомби
-            pid = waitpid(-1, &status, WUNTRACED);
+            // ждем строго группу этого foreground-задания (-pgid) с WUNTRACED
+            pid = waitpid(target, &status, WUNTRACED);
         } while (pid < 0 && errno == EINTR);
         if (pid < 0) {
             if (errno != ECHILD) {
