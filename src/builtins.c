@@ -1,6 +1,7 @@
 #include "builtins.h"
 #include "shell.h"
 #include "common.h"
+#include "fd.h"
 #include "history.h"
 #include "jobs.h"
 #include "signals.h"
@@ -34,6 +35,7 @@ static bool parse_int64(const char *text, long long *out);
 static bool is_test_binary_op(const char *op);
 static int eval_test(char *const argv[], size_t argc);
 
+// таблица обычных встроенных команд (exec сюда не входит, т.к. обрабатывается отдельно в executor.c)
 builtin_fn builtin_find(const char *name) {
     static const struct {
         const char *name;
@@ -56,19 +58,11 @@ builtin_fn builtin_find(const char *name) {
     return nullptr;
 }
 
+// пишем напрямую в FD 1 без буфера printf, чтобы при перенаправлениях (echo a > f) ничего не потерялось
 static bool write_text(const char *command, const char *text) {
-    size_t remaining = strlen(text);
-    while (remaining) {
-        ssize_t written = write(STDOUT_FILENO, text, remaining);
-        if (written < 0 && errno == EINTR) {
-            continue;
-        }
-        if (written <= 0) {
-            shell_cmd_error(command, "%s", strerror(written ? errno : EIO));
-            return false;
-        }
-        text += written;
-        remaining -= (size_t)written;
+    if (!fd_write_all(STDOUT_FILENO, text, strlen(text))) {
+        shell_cmd_error(command, "%s", strerror(errno));
+        return false;
     }
     return true;
 }
@@ -84,6 +78,7 @@ static int builtin_cd(shell_state_t *shell, char *const argv[]) {
         shell_cmd_error("cd", "HOME not set");
         return SHELL_EXIT_FAILURE;
     }
+    // cd - не поддерживаем (проверяем argv[1], чтобы не перепутать с HOME="-")
     if (!strcmp(path, "-") && argv[1]) {
         shell_cmd_error("cd", "cd - is not supported");
         return SHELL_EXIT_FAILURE;
@@ -105,6 +100,7 @@ static int builtin_pwd(shell_state_t *shell, char *const argv[]) {
         shell_cmd_error("pwd", "arguments and options are not supported");
         return SHELL_EXIT_FAILURE;
     }
+    // буфер расширяем динамически при ERANGE, чтобы не упираться в лимит PATH_MAX
     vector_t path = vector_init(sizeof(char));
     vector_reserve(&path, 128);
     while (!getcwd(path.data, path.capacity)) {
@@ -131,6 +127,7 @@ static int builtin_echo(shell_state_t *shell, char *const argv[]) {
         newline = false;
         first++;
     }
+    // флаги из n/e/E (-e, -E, -nn) отвергаем по ТЗ, а строки вроде -x печатаем буквально
     if (argv[first] &&
         argv[first][0] == '-' &&
         argv[first][1] != '\0' &&
@@ -195,6 +192,7 @@ static bool parse_exit_status(const char *text, int *status) {
     if (*end) {
         return false;
     }
+    // в UNIX код возврата всегда 0..255 (например exit -1 -> 255)
     *status = (int)((unsigned long long)value % 256);
     return true;
 }
@@ -202,6 +200,7 @@ static bool parse_exit_status(const char *text, int *status) {
 static int builtin_exit(shell_state_t *shell, char *const argv[]) {
     int status = shell->last_status;
     if (argv[1] && !parse_exit_status(argv[1], &status)) {
+        // при нечисловом аргументе (exit abc) все равно выходим с кодом 2, как в bash
         shell_cmd_error("exit", "%s: numeric argument required", argv[1]);
         shell->exit_requested = true;
         return SHELL_EXIT_SYNTAX_ERROR;
@@ -211,6 +210,7 @@ static int builtin_exit(shell_state_t *shell, char *const argv[]) {
         return SHELL_EXIT_FAILURE;
     }
     if (shell->interactive && jobs_has_stopped() && !shell->exit_warned) {
+        // первый exit при остановленных задачах только предупреждает; повторный сразу выйдет
         shell_cmd_error("exit", "there are stopped jobs");
         shell->exit_warned = true;
         return SHELL_EXIT_FAILURE;
@@ -226,6 +226,7 @@ static int builtin_umask(shell_state_t *shell, char *const argv[]) {
         return SHELL_EXIT_FAILURE;
     }
     if (!argv[1]) {
+        // в POSIX нет getumask(), поэтому ставим 0 и сразу возвращаем старую маску
         mode_t current = umask(0);
         umask(current);
         char buf[16];
@@ -274,6 +275,7 @@ static int builtin_fg(shell_state_t *shell, char *const argv[]) {
     bool stopped = false;
     int status = jobs_fg(argv[1], &stopped);
     if (stopped) {
+        // если задание снова остановили Ctrl-Z, обрываем остаток цепочки (fg ; echo hi)
         shell->foreground_stopped = true;
     }
     return status;
@@ -326,6 +328,7 @@ static int builtin_kill(shell_state_t *shell, char *const argv[]) {
         shell_cmd_error("kill", "usage: kill [-s signal | -signal] pid|%%job ...");
         return SHELL_EXIT_FAILURE;
     }
+    // если указано несколько целей, проходим все до конца, но при ошибке хоть на одной вернем 1
     int status = SHELL_EXIT_SUCCESS;
     for (; argv[idx]; ++idx) {
         if (jobs_kill(sig, argv[idx]) != SHELL_EXIT_SUCCESS) {
@@ -344,6 +347,7 @@ static int builtin_wait(shell_state_t *shell, char *const argv[]) {
     for (size_t i = 1; argv[i]; ++i) {
         status = jobs_wait_target(argv[i]);
         if (status == SHELL_EXIT_SIGNAL_BASE + SIGINT && jobs_is_enabled()) {
+            // Ctrl-C в интерактиве прерывает ожидание остальных целей в списке
             break;
         }
     }
@@ -397,9 +401,11 @@ static int eval_test(char *const argv[], size_t argc) {
     if (argc == 1) {
         return argv[0][0] ? SHELL_EXIT_SUCCESS : SHELL_EXIT_FAILURE;
     }
+    // при 3 аргументах бинарный оператор важнее '!' , т.е. test ! = ! -> истина
     if (!strcmp(argv[0], "!") && !(argc == 3 && is_test_binary_op(argv[1]))) {
         int inner = eval_test(argv + 1, argc - 1);
         if (inner == SHELL_EXIT_SYNTAX_ERROR) {
+            // ошибку синтаксиса (код 2) не инвертируем
             return SHELL_EXIT_SYNTAX_ERROR;
         }
         return inner == SHELL_EXIT_SUCCESS ? SHELL_EXIT_FAILURE : SHELL_EXIT_SUCCESS;
@@ -502,6 +508,7 @@ static int builtin_ulimit(shell_state_t *shell, char *const argv[]) {
     }
 
     int resource = 0;
+    // для -v ядро работает в байтах, а ulimit принимает и выводит кибибайты
     bool kib_units = false;
     if (!strcmp(argv[1], "-n")) {
         resource = RLIMIT_NOFILE;
@@ -525,9 +532,7 @@ static int builtin_ulimit(shell_state_t *shell, char *const argv[]) {
         if (lim.rlim_cur == RLIM_INFINITY) {
             return write_text("ulimit", "unlimited\n") ? SHELL_EXIT_SUCCESS : SHELL_EXIT_FAILURE;
         }
-        unsigned long long shown = kib_units
-            ? (unsigned long long)(lim.rlim_cur / 1024)
-            : (unsigned long long)lim.rlim_cur;
+        unsigned long long shown = kib_units ? (unsigned long long)(lim.rlim_cur / 1024) : (unsigned long long)lim.rlim_cur;
         char buf[64];
         int n = snprintf(buf, sizeof(buf), "%llu\n", shown);
         if (n < 0 || !write_text("ulimit", buf)) {
@@ -560,6 +565,7 @@ static int builtin_ulimit(shell_state_t *shell, char *const argv[]) {
         target = (rlim_t)num;
     }
 
+    // по ТЗ меняем сразу и мягкий, и жесткий лимит
     lim.rlim_cur = target;
     lim.rlim_max = target;
     if (setrlimit(resource, &lim) < 0) {

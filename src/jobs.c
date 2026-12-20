@@ -1,5 +1,6 @@
 #include "jobs.h"
 #include "common.h"
+#include "fd.h"
 #include "signals.h"
 #include "util.h"
 #include <ctype.h>
@@ -59,7 +60,7 @@ static int job_exit_status(const job_t *job);
 static void compute_markers(int *current_id, int *previous_id);
 static char job_marker(int job_id, int current_id, int previous_id);
 static void format_state_label(const job_t *job, char *buf, size_t size);
-static bool write_all_fd(int fd, const char *data, size_t length);
+static bool wait_one_event(const char *cmd, int *out_error);
 static bool format_job_line(const job_t *job, char marker, vector_t *out);
 static int resolve_job_spec(const char *cmd, const char *spec, bool allow_empty);
 static int parse_positive_int(const char *text, int *out);
@@ -78,12 +79,15 @@ void jobs_init(bool interactive) {
     if (interactive) {
         terminal_fd = STDIN_FILENO;
         pid_t fg;
+        // если сам mysh запустили в фоне (./mysh &), останавливаем себя через SIGTTIN, пока не вернут в fg
         while ((fg = tcgetpgrp(terminal_fd)) > 0 && fg != getpgrp()) {
             (void)kill(-getpgrp(), SIGTTIN);
         }
+        // сигналы ставим ДО tcsetpgrp, чтобы SIGTTOU уже игнорировался
         signals_init_shell(true);
         pid_t self = getpid();
         if (getpgrp() != self) {
+            // EPERM/EACCES бывают если процесс уже лидер сессии, это нормально
             if (setpgid(self, self) < 0 && errno != EPERM && errno != EACCES) {
                 shell_error("setpgid: %s", strerror(errno));
             }
@@ -95,6 +99,7 @@ void jobs_init(bool interactive) {
         } while (res < 0 && errno == EINTR);
         if (res == 0) {
             has_terminal = true;
+            // запоминаем эталонные настройки терминала шелла для возврата после программ
             (void)tcgetattr(terminal_fd, &shell_tmodes);
         }
     } else {
@@ -115,6 +120,7 @@ void jobs_cleanup(void) {
     next_order = 1;
 }
 
+// в ребенке освобождаем копию таблицы родителя БЕЗ jobs_reap и выключаем job control
 void jobs_reset_after_fork(void) {
     if (table_ready) {
         vector_destroy(&job_table, free_job_element);
@@ -163,6 +169,7 @@ void jobs_take_terminal(void) {
 
 int jobs_add(pid_t pgid, const pid_t *pids, size_t count, char *command, bool background) {
     ensure_table();
+    // берем минимальный свободный номер >= 1 (как в bash)
     int id = 1;
     while (find_job_by_id(id, nullptr) != nullptr) {
         id++;
@@ -186,6 +193,7 @@ int jobs_add(pid_t pgid, const pid_t *pids, size_t count, char *command, bool ba
     };
 
     vector_push(&job_table, &job);
+    // держим таблицу отсортированной по возрастанию id
     job_t *items = job_table.data;
     size_t pos = job_table.count - 1;
     while (pos > 0 && items[pos - 1].id > items[pos].id) {
@@ -205,11 +213,12 @@ void jobs_announce_background(int job_id) {
     if (!job || !job->proc_count) {
         return;
     }
+    // по POSIX для конвейера выводим PID его последнего процесса
     pid_t display_pid = job->procs[job->proc_count - 1].pid;
     char buf[64];
     int n = snprintf(buf, sizeof(buf), "[%d] %ld\n", job->id, (long)display_pid);
     if (n > 0) {
-        (void)write_all_fd(STDERR_FILENO, buf, (size_t)n);
+        (void)fd_write_all(STDERR_FILENO, buf, (size_t)n);
     }
 }
 
@@ -224,9 +233,11 @@ int jobs_wait_foreground(int job_id, bool *out_stopped) {
         }
 
         int status = 0;
+        pid_t target = (job_control && job->pgid > 0) ? -job->pgid : -1;
         pid_t pid;
         do {
-            pid = waitpid(-1, &status, WUNTRACED);
+            // ждем строго группу этого foreground-задания (-pgid) с WUNTRACED
+            pid = waitpid(target, &status, WUNTRACED);
         } while (pid < 0 && errno == EINTR);
         if (pid < 0) {
             if (errno != ECHILD) {
@@ -241,10 +252,12 @@ int jobs_wait_foreground(int job_id, bool *out_stopped) {
     job_t *job = find_job_by_id(job_id, &idx);
     if (job && job->state == JOB_STOPPED) {
         if (has_terminal) {
+            // сохраняем настройки TTY задания ДО того, как вернем терминал шеллу
             job->has_tmodes = tcgetattr(terminal_fd, &job->tmodes) == 0;
         }
         jobs_take_terminal();
         signals_clear_sigint();
+        // печатаем статус сами прямо сейчас, чтобы jobs_notify не продублировал его
         job->notified = true;
         if (out_stopped) {
             *out_stopped = true;
@@ -256,7 +269,7 @@ int jobs_wait_foreground(int job_id, bool *out_stopped) {
             vector_t line = vector_init(sizeof(char));
             string_append(&line, "\n", 1);
             format_job_line(job, job_marker(job->id, cur_id, prev_id), &line);
-            (void)write_all_fd(STDERR_FILENO, line.data, line.count - 1);
+            (void)fd_write_all(STDERR_FILENO, line.data, line.count - 1);
             vector_destroy(&line, nullptr);
         }
         return job_exit_status(job);
@@ -272,8 +285,9 @@ int jobs_wait_foreground(int job_id, bool *out_stopped) {
     if (job_control && job->proc_count > 0) {
         int last_raw = job->procs[job->proc_count - 1].status;
         if (WIFSIGNALED(last_raw) && WTERMSIG(last_raw) == SIGINT) {
-            (void)write_all_fd(STDERR_FILENO, "\n", 1);
+            (void)fd_write_all(STDERR_FILENO, "\n", 1);
             if (out_stopped) {
+                // при Ctrl-C тоже обрываем остаток цепочки ; / && / ||
                 *out_stopped = true;
             }
         }
@@ -291,6 +305,7 @@ void jobs_reap(void) {
         int status = 0;
         pid_t pid;
         do {
+            // WNOHANG не блокирует; WUNTRACED и WCONTINUED ловят внешние kill -STOP / kill -CONT
             pid = waitpid(-1, &status, WNOHANG | WUNTRACED | WCONTINUED);
         } while (pid < 0 && errno == EINTR);
         if (pid <= 0) {
@@ -319,12 +334,13 @@ void jobs_notify(void) {
                 vector_t line = vector_init(sizeof(char));
                 string_append(&line, "", 0);
                 format_job_line(job, job_marker(job->id, cur_id, prev_id), &line);
-                (void)write_all_fd(STDERR_FILENO, line.data, line.count - 1);
+                (void)fd_write_all(STDERR_FILENO, line.data, line.count - 1);
                 vector_destroy(&line, nullptr);
             }
             job->notified = true;
         }
         if (job->state == JOB_DONE && job->notified) {
+            // без i++, потому что remove_job_at сдвигает следующий элемент на индекс i
             remove_job_at(i);
             continue;
         }
@@ -360,9 +376,11 @@ void jobs_hup_all(void) {
         if (job_control && items[i].pgid > 0) {
             (void)kill(-items[i].pgid, SIGHUP);
             if (was_stopped) {
+                // SIGHUP шлем до SIGCONT: спящий процесс обработает его сразу после пробуждения
                 (void)kill(-items[i].pgid, SIGCONT);
             }
         } else {
+            // без job_control процессы в группе шелла, поэтому бьем поштучно по PID, а не -pgid
             for (size_t j = 0; j < items[i].proc_count; ++j) {
                 if (!items[i].procs[j].completed) {
                     (void)kill(items[i].procs[j].pid, SIGHUP);
@@ -411,12 +429,14 @@ int jobs_print_list(void) {
             remove_job_at(i);
             continue;
         }
+        // фиксим дублирование: пользователь уже увидел статус в jobs, jobs_notify не должен повторять строку
+        job->notified = true;
         i++;
     }
 
     bool ok = true;
     if (out.count > 1) {
-        ok = write_all_fd(STDOUT_FILENO, out.data, out.count - 1);
+        ok = fd_write_all(STDOUT_FILENO, out.data, out.count - 1);
         if (!ok) {
             shell_cmd_error("jobs", "%s", strerror(errno));
         }
@@ -453,7 +473,7 @@ int jobs_fg(const char *spec, bool *out_stopped) {
     vector_t line = vector_init(sizeof(char));
     string_append(&line, job->command, strlen(job->command));
     string_append(&line, "\n", 1);
-    bool wrote = write_all_fd(STDOUT_FILENO, line.data, line.count - 1);
+    bool wrote = fd_write_all(STDOUT_FILENO, line.data, line.count - 1);
     vector_destroy(&line, nullptr);
     if (!wrote) {
         shell_cmd_error("fg", "%s", strerror(errno));
@@ -469,6 +489,7 @@ int jobs_fg(const char *spec, bool *out_stopped) {
     job->background = false;
     job->notified = false;
 
+    // сначала отдаем терминал и возвращаем termios задания, и только потом шлем SIGCONT (иначе словит SIGTTIN)
     jobs_give_terminal(job->pgid);
     if (has_terminal && job->has_tmodes) {
         int res;
@@ -533,7 +554,7 @@ int jobs_bg(const char *spec) {
     }
     string_append(&line, job->command, strlen(job->command));
     string_append(&line, " &\n", 3);
-    bool wrote = write_all_fd(STDOUT_FILENO, line.data, line.count - 1);
+    bool wrote = fd_write_all(STDOUT_FILENO, line.data, line.count - 1);
     vector_destroy(&line, nullptr);
     if (!wrote) {
         shell_cmd_error("bg", "%s", strerror(errno));
@@ -585,6 +606,7 @@ int jobs_kill(int sig, const char *target) {
                 return SHELL_EXIT_FAILURE;
             }
         }
+        // если разбудили остановленное задание через kill -CONT %1, сразу отмечаем Running
         if (sig == SIGCONT && job->state == JOB_STOPPED) {
             for (size_t i = 0; i < job->proc_count; ++i) {
                 if (!job->procs[i].completed) {
@@ -619,6 +641,7 @@ int jobs_wait_all(void) {
         bool any_running = false;
         job_t *items = job_table.data;
         for (size_t i = 0; i < job_table.count; ++i) {
+            // остановленные задания (JOB_STOPPED) не ждем, иначе wait зависнет навсегда
             if (items[i].state == JOB_RUNNING) {
                 any_running = true;
                 break;
@@ -628,22 +651,13 @@ int jobs_wait_all(void) {
             break;
         }
 
-        int status = 0;
-        pid_t pid = waitpid(-1, &status, WUNTRACED);
-        if (pid < 0) {
-            if (errno == EINTR) {
-                if (signals_consume_sigint()) {
-                    return SHELL_EXIT_SIGNAL_BASE + SIGINT;
-                }
-                continue;
+        int wait_err = -1;
+        if (!wait_one_event("wait", &wait_err)) {
+            if (wait_err >= 0) {
+                return wait_err;
             }
-            if (errno == ECHILD) {
-                break;
-            }
-            shell_cmd_error("wait", "%s", strerror(errno));
-            return SHELL_EXIT_FAILURE;
+            break;
         }
-        mark_process_status(pid, status);
     }
 
     size_t i = 0;
@@ -668,9 +682,11 @@ int jobs_wait_target(const char *target) {
     if (target[0] == '%') {
         int job_id = resolve_job_spec("wait", target, false);
         if (job_id == -2) {
+            // плохой формат вроде %foo -> код 1
             return SHELL_EXIT_FAILURE;
         }
         if (job_id < 0) {
+            // такого задания нет -> по POSIX код 127
             return SHELL_EXIT_NOT_FOUND;
         }
 
@@ -679,22 +695,13 @@ int jobs_wait_target(const char *target) {
             if (!job || job->state != JOB_RUNNING) {
                 break;
             }
-            int status = 0;
-            pid_t pid = waitpid(-1, &status, WUNTRACED);
-            if (pid < 0) {
-                if (errno == EINTR) {
-                    if (signals_consume_sigint()) {
-                        return SHELL_EXIT_SIGNAL_BASE + SIGINT;
-                    }
-                    continue;
+            int wait_err = -1;
+            if (!wait_one_event("wait", &wait_err)) {
+                if (wait_err >= 0) {
+                    return wait_err;
                 }
-                if (errno == ECHILD) {
-                    break;
-                }
-                shell_cmd_error("wait", "%s", strerror(errno));
-                return SHELL_EXIT_FAILURE;
+                break;
             }
-            mark_process_status(pid, status);
         }
 
         size_t idx = 0;
@@ -730,22 +737,13 @@ int jobs_wait_target(const char *target) {
         if (job->procs[pidx].completed || job->procs[pidx].stopped) {
             break;
         }
-        int status = 0;
-        pid_t pid = waitpid(-1, &status, WUNTRACED);
-        if (pid < 0) {
-            if (errno == EINTR) {
-                if (signals_consume_sigint()) {
-                    return SHELL_EXIT_SIGNAL_BASE + SIGINT;
-                }
-                continue;
+        int wait_err = -1;
+        if (!wait_one_event("wait", &wait_err)) {
+            if (wait_err >= 0) {
+                return wait_err;
             }
-            if (errno == ECHILD) {
-                break;
-            }
-            shell_cmd_error("wait", "%s", strerror(errno));
-            return SHELL_EXIT_FAILURE;
+            break;
         }
-        mark_process_status(pid, status);
     }
 
     job_t *job = find_job_by_pid(target_pid, &jidx, &pidx);
@@ -847,6 +845,7 @@ static void mark_process_status(pid_t pid, int status) {
     size_t pidx = 0;
     job_t *job = find_job_by_pid(pid, &jidx, &pidx);
     if (!job) {
+        // процесс мог быть отвязан через disown: зомби уже собран ядром, просто выходим
         return;
     }
 
@@ -969,21 +968,26 @@ static bool format_job_line(const job_t *job, char marker, vector_t *out) {
     return true;
 }
 
-static bool write_all_fd(int fd, const char *data, size_t length) {
-    while (length) {
-        ssize_t n = write(fd, data, length);
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            if (n == 0) {
-                errno = EIO;
+static bool wait_one_event(const char *cmd, int *out_error) {
+    int status = 0;
+    pid_t pid = waitpid(-1, &status, WUNTRACED);
+    if (pid < 0) {
+        if (errno == EINTR) {
+            if (signals_consume_sigint()) {
+                // Ctrl-C прерывает встроенный wait с кодом 130
+                *out_error = SHELL_EXIT_SIGNAL_BASE + SIGINT;
+                return false;
             }
+            return true;
+        }
+        if (errno == ECHILD) {
             return false;
         }
-        data += n;
-        length -= (size_t)n;
+        shell_cmd_error(cmd, "%s", strerror(errno));
+        *out_error = SHELL_EXIT_FAILURE;
+        return false;
     }
+    mark_process_status(pid, status);
     return true;
 }
 

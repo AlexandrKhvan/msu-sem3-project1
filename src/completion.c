@@ -40,6 +40,7 @@ completion_result_t completion_find(const char *line, size_t cursor) {
     }
     prefix[prefix_len] = '\0';
 
+    // в позиции команды без '/' ищем встроенные команды и PATH, иначе файлы/каталоги
     if (is_command_position(line, start) && !strchr(prefix, '/')) {
         collect_commands(&res.items, prefix);
     } else {
@@ -95,6 +96,7 @@ static bool is_command_position(const char *line, size_t word_start) {
         prev_start--;
     }
     size_t prev_len = pos - prev_start;
+    // после '{', '!' или 'time' в начале команды все еще идет позиция имени команды
     if (prev_len == 1 && (line[prev_start] == '{' || line[prev_start] == '!')) {
         return is_command_position(line, prev_start);
     }
@@ -193,6 +195,7 @@ static void collect_path_dir(vector_t *items, const char *dir, size_t dir_len, c
         string_append(&full, dir_str, strlen(dir_str));
         string_append(&full, "/", 1);
         string_append(&full, name, strlen(name));
+        // берем только исполняемые обычные файлы (каталоги из PATH не предлагаем)
         struct stat st;
         if (access(full.data, X_OK) == 0 && stat(full.data, &st) == 0 && !S_ISDIR(st.st_mode)) {
             add_item(items, name, name, false);

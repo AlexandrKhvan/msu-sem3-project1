@@ -12,7 +12,6 @@ static vector_t entries;
 static bool initialized = false;
 static char *history_path = nullptr;
 
-static bool write_all_fd(int fd, const char *data, size_t len);
 static void rewrite_file(void);
 static void push_entry_memory(const char *line, size_t len);
 
@@ -77,6 +76,7 @@ void history_init(void) {
             }
         }
         if (total_lines > HISTORY_MAX_ENTRIES) {
+            // если файл разросся сверх лимита, подрезаем его до последних HISTORY_MAX_ENTRIES строк
             rewrite_file();
         }
     }
@@ -113,6 +113,7 @@ void history_add(const char *line) {
     if (!history_path) {
         return;
     }
+    // дописываем новую команду в конец ~/.mysh_history сразу, чтобы не потерять при аварии
     int fd;
     do {
         fd = open(history_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
@@ -124,7 +125,7 @@ void history_add(const char *line) {
     vector_t record = vector_init(sizeof(char));
     string_append(&record, line, len);
     string_append(&record, "\n", 1);
-    (void)write_all_fd(fd, record.data, record.count - 1);
+    (void)fd_write_all(fd, record.data, record.count - 1);
     vector_destroy(&record, nullptr);
     fd_close(fd);
 }
@@ -173,7 +174,7 @@ int history_print(void) {
         string_append(&out, items[i], strlen(items[i]));
         string_append(&out, "\n", 1);
     }
-    bool ok = write_all_fd(STDOUT_FILENO, out.data, out.count - 1);
+    bool ok = fd_write_all(STDOUT_FILENO, out.data, out.count - 1);
     if (!ok) {
         shell_cmd_error("history", "%s", strerror(errno));
     }
@@ -182,6 +183,7 @@ int history_print(void) {
 }
 
 static void push_entry_memory(const char *line, size_t len) {
+    // при переполнении сдвигаем массив, выбрасывая самую старую запись (индекс 0)
     if (entries.count >= HISTORY_MAX_ENTRIES) {
         char **items = entries.data;
         free(items[0]);
@@ -214,26 +216,8 @@ static void rewrite_file(void) {
         string_append(&out, "\n", 1);
     }
     if (out.count > 1) {
-        (void)write_all_fd(fd, out.data, out.count - 1);
+        (void)fd_write_all(fd, out.data, out.count - 1);
     }
     vector_destroy(&out, nullptr);
     fd_close(fd);
-}
-
-static bool write_all_fd(int fd, const char *data, size_t len) {
-    while (len) {
-        ssize_t n = write(fd, data, len);
-        if (n < 0 && errno == EINTR) {
-            continue;
-        }
-        if (n <= 0) {
-            if (n == 0) {
-                errno = EIO;
-            }
-            return false;
-        }
-        data += n;
-        len -= (size_t)n;
-    }
-    return true;
 }

@@ -95,9 +95,11 @@ token_t lexer_next_token(lexer_t *l) {
     }
 
     advance(l);
+    // склеиваем оператор даже если его разрезали переносом строки через '\' + '\n'
     while (continuation(l)) {
     }
     char next = peek(l);
+    // сразу отвергаем неподдерживаемые операторы вроде <<, <&, >&, >|, ;;, ;&
     if ((c == '<' && (next == '<' || next == '&' || next == '(')) ||
         (c == '>' && (next == '|' || next == '&' || next == '(')) ||
         (c == ';' && (next == ';' || next == '&'))) {
@@ -235,6 +237,7 @@ static bool quoted(lexer_t *l, vector_t *word, char quote) {
                 advance(l);
                 continue;
             }
+            // внутри двойных кавычек '\' экранирует только '"' и '\' (остальное идет буквально)
             if (peek(l) == '"' || peek(l) == '\\') {
                 c = advance(l);
             }
@@ -276,11 +279,13 @@ static token_t scan_word(lexer_t *l) {
             continue;
         }
 
+        // в кавычках и после '\' символы вроде '*', '$', '~' остаются обычным текстом
         size_t length = word.count - 1;
         error = unsupported_char(l, length == 0 && !protected);
         if (error) {
             break;
         }
+        // ловим незаэкранированный glob вида [a-z] или [!0-9]
         if (c == '[' && bracket == SIZE_MAX) {
             bracket = length + 1;
             bracket_negation = true;
@@ -315,6 +320,7 @@ static token_t scan_word(lexer_t *l) {
         string_append(&word, &c, 1);
     }
 
+    // ловим явные номера FD вроде 2>err (только если слово не было в кавычках)
     if (!error && !protected && (peek(l) == '<' || peek(l) == '>') && numbered_redirection(word.data)) {
         error = "syntax error: explicit file descriptors are not supported";
     }

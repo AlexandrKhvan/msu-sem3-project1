@@ -21,8 +21,7 @@ static ast_node_t *parse_list(parser_t *p);
 static ast_node_t *parse_and_or(parser_t *p);
 static ast_node_t *parse_pipeline(parser_t *p);
 static ast_node_t *parse_command(parser_t *p);
-static ast_node_t *parse_subshell(parser_t *p);
-static ast_node_t *parse_group(parser_t *p);
+static ast_node_t *parse_compound(parser_t *p, bool is_group);
 static ast_node_t *parse_simple_command(parser_t *p);
 
 ast_node_t *parser_parse(parser_t *p) {
@@ -194,6 +193,7 @@ static void append_word(parser_t *p, vector_t *argv) {
 }
 
 static bool is_reserved_word(token_t token, const char *word) {
+    // зарезервированные слова (time, !, {, }) срабатывают только без кавычек и экранирования
     return token.type == TOKEN_WORD && !token.quoted && !strcmp(token_text(&token), word);
 }
 
@@ -232,6 +232,7 @@ static bool unsupported_command(parser_t *p, token_t word) {
     return false;
 }
 
+// самый низкий приоритет: списки команд через ';', '&' и '\n'
 static ast_node_t *parse_list(parser_t *p) {
     ast_node_t *result = nullptr;
     while (true) {
@@ -246,6 +247,7 @@ static ast_node_t *parse_list(parser_t *p) {
         if (separator) {
             token_t sep = advance(p);
             if (sep.type == TOKEN_AMPERSAND) {
+                // '&' вешается только на свой элемент списка (a ; b & c -> a, BG(b), c)
                 item = ast_node_create_background(item);
             }
             skip_newlines(p);
@@ -264,6 +266,7 @@ static ast_node_t *parse_list(parser_t *p) {
     }
 }
 
+// средний приоритет: && и || левоассоциативны и равноправны (выше ';' и '&', ниже '|')
 static ast_node_t *parse_and_or(parser_t *p) {
     ast_node_t *left = parse_pipeline(p);
     while (left && (match(p, TOKEN_AND_IF) || match(p, TOKEN_OR_IF))) {
@@ -280,6 +283,7 @@ static ast_node_t *parse_and_or(parser_t *p) {
     return left;
 }
 
+// высокий приоритет: [time] [!] cmd1 (| | |&) cmd2 ...
 static ast_node_t *parse_pipeline(parser_t *p) {
     bool timed = false;
     bool negated = false;
@@ -318,6 +322,7 @@ static ast_node_t *parse_pipeline(parser_t *p) {
     if (!p->has_error) {
         node = ast_node_create_pipeline(commands.data, pipe_stderr.data, commands.count, negated, timed);
     }
+    // если узел создан, забираем владение массивами (иначе vector_destroy ниже все очистит)
     if (node) {
         vector_take(&commands);
         vector_take(&pipe_stderr);
@@ -329,23 +334,24 @@ static ast_node_t *parse_pipeline(parser_t *p) {
 
 static ast_node_t *parse_command(parser_t *p) {
     if (match(p, TOKEN_LPAREN)) {
-        return parse_subshell(p);
+        return parse_compound(p, false);
     }
     if (is_reserved_word(peek(p), "{")) {
-        return parse_group(p);
+        return parse_compound(p, true);
     }
     return parse_simple_command(p);
 }
 
-static ast_node_t *parse_group(parser_t *p) {
+static ast_node_t *parse_compound(parser_t *p, bool is_group) {
     advance(p);
     skip_newlines(p);
     ast_node_t *body = parse_list(p);
     if (!body) {
         return nullptr;
     }
-    if (!is_reserved_word(peek(p), "}")) {
-        expected(p, "'}'");
+    bool closed = is_group ? is_reserved_word(peek(p), "}") : match(p, TOKEN_RPAREN);
+    if (!closed) {
+        expected(p, is_group ? "'}'" : "')'");
         ast_node_free(body);
         return nullptr;
     }
@@ -358,39 +364,11 @@ static ast_node_t *parse_group(parser_t *p) {
     }
     ast_node_t *node = nullptr;
     if (!p->has_error) {
-        node = ast_node_create_group(body, redirs.data, redirs.count);
-    }
-    if (node) {
-        vector_take(&redirs);
-    } else {
-        ast_node_free(body);
-    }
-    vector_destroy(&redirs, free_redirection);
-    return node;
-}
-
-static ast_node_t *parse_subshell(parser_t *p) {
-    advance(p);
-    skip_newlines(p);
-    ast_node_t *body = parse_list(p);
-    if (!body) {
-        return nullptr;
-    }
-    if (!match(p, TOKEN_RPAREN)) {
-        expected(p, "')'");
-        ast_node_free(body);
-        return nullptr;
-    }
-    advance(p);
-    vector_t redirs = vector_init(sizeof(redirection_t));
-    while (is_redirection(peek(p).type)) {
-        if (!append_redirection(p, &redirs)) {
-            break;
+        if (is_group) {
+            node = ast_node_create_group(body, redirs.data, redirs.count);
+        } else {
+            node = ast_node_create_subshell(body, redirs.data, redirs.count);
         }
-    }
-    ast_node_t *node = nullptr;
-    if (!p->has_error) {
-        node = ast_node_create_subshell(body, redirs.data, redirs.count);
     }
     if (node) {
         vector_take(&redirs);
@@ -405,6 +383,7 @@ static ast_node_t *parse_simple_command(parser_t *p) {
     vector_t argv = vector_init(sizeof(char *));
     vector_t redirs = vector_init(sizeof(redirection_t));
     while (!p->has_error) {
+        // в начале команды эти слова - не имя программы, а синтаксис (конец группы или префикс)
         if (!argv.count &&
             (is_reserved_word(peek(p), "}") ||
              is_reserved_word(peek(p), "!") ||
